@@ -161,6 +161,9 @@ export interface RenderedPage {
   dataUrl: string;
   width: number;
   height: number;
+  /** Page size in PDF points after the applied rotation. */
+  pageWidth?: number;
+  pageHeight?: number;
 }
 
 export async function renderPdfPage(
@@ -202,10 +205,12 @@ export async function renderPdfPage(
   const dataUrl = canvas.toDataURL(opts.type ?? "image/jpeg", opts.quality ?? 0.86);
   const pixelWidth = canvas.width;
   const pixelHeight = canvas.height;
+  const pageWidth = viewport.width / scale;
+  const pageHeight = viewport.height / scale;
   // Release the backing store promptly; Safari holds large canvases otherwise.
   canvas.width = 1;
   canvas.height = 1;
-  return { dataUrl, width: pixelWidth, height: pixelHeight };
+  return { dataUrl, width: pixelWidth, height: pixelHeight, pageWidth, pageHeight };
 }
 
 export async function renderAllPages(

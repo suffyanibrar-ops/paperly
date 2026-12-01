@@ -2,7 +2,15 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
-## PDF → Word batch (this cycle)
+## Phase 1.1–1.2 batch (this cycle)
+
+- Added shared `LivePagePreview`: async PDF.js preview, superseded-render cancellation, ARIA image label, page selector, mobile-collapsible.
+- Wired live previews into Headers & Footers, Bates, Rotate, N-up (sheet composite) and Crop. Watermark and Page Numbers already had previews.
+- Crop now has a draggable/resizable rectangle with eight 36 px touch handles, page-edge snapping (Shift disables), arrow-key nudging (1 pt / 10 pt with Shift), and two-way sync with the existing numeric fields and unit conversion.
+- Verified: crop drag changes numeric fields; numeric change moves the rect; keyboard nudges; exported crop box honors the result; no console errors; mobile preview collapses/expands correctly.
+- Font packs (1.3) and signature fixes (1.4) remain next; no stubs shipped.
+
+## PDF → Word batch (previous cycle)
 
 - Added `src/lib/wordLayout.ts`: geometry-based heading levels, paragraphs, bullets, alignment and indentation.
 - DOCX now uses real Word Heading 1/2/3 styles, bullet lists, source font sizes (converted to half-points), left indents and centre/right alignment.
@@ -26,11 +34,11 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `merge` | Merge PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `split` | Split PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `organize` | Organize PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `rotate` | Rotate PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `crop` | Crop PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `rotate` | Rotate | IMPLEMENTED | Live rotated-page preview with page selector. |
+| `crop` | Crop | VERIFIED | Draggable/resizable crop rectangle, 8 handles, snapping, keyboard, numeric sync, export verified. |
 | `compress` | Compress PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `repair` | Repair PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `page-numbers` | Page numbers | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `page-numbers` | Page Numbers | AUDITED | Existing live page-number preview verified. |
 | `jpg-to-pdf` | JPG to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-jpg` | PDF to JPG | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-word` | PDF to Word | VERIFIED | Geometry headings/bullets/alignment/indent; visual page-snapshot mode; embedded raster images now found via PDF.js page/common stores + bitmap wrapper. DOCX E2E + 4 layout unit tests. |
@@ -42,7 +50,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `extract-text` | Extract text | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `edit` | Edit PDF | VERIFIED | Fonts, line height, rotation, backgrounds, underline/strike, freehand, marker, notes, cover-and-replace; mobile overflow fixed; output test passed. |
 | `sign` | Sign PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `watermark` | Watermark PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `watermark` | Watermark | AUDITED | Existing live watermark preview verified; image mode included. |
 | `redact` | Redact PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `compare` | Compare PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `protect` | Protect PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
@@ -51,9 +59,9 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `markdown-to-pdf` | Markdown to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-markdown` | PDF to Markdown | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `resize` | Resize PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `n-up` | N-up & Booklet | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `headers-footers` | Headers & Footers | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `bates` | Bates numbering | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `n-up` | N Up | IMPLEMENTED | Sheet-composite preview with margin/gap/border approximation. |
+| `headers-footers` | Headers Footers | IMPLEMENTED | Live page preview with header/footer slots, rule and page selector. |
+| `bates` | Bates | IMPLEMENTED | Live Bates number + stamp preview. |
 | `fill-forms` | Fill PDF forms | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `flatten` | Flatten PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `scan` | Scan to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |

@@ -1,5 +1,6 @@
 import {
   Copy,
+  Eye,
   FileDown,
   Grid2x2,
   Hash,
@@ -41,7 +42,7 @@ import {
   uniqueInOrder,
   type PDFPage,
 } from "@/lib/pdf";
-import { useInitialFiles, usePdfFile } from "@/lib/usePdf";
+import { useInitialFiles, usePdfFile, usePdfThumbs } from "@/lib/usePdf";
 import { friendlyProcessingError, validateUpload } from "@/lib/security";
 import {
   Alert,
@@ -55,6 +56,7 @@ import {
   inputClass,
 } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
+import { LivePagePreview } from "@/components/LivePagePreview";
 import { AdvancedOptions, NumberField, OptionNote, OptionsGrid, SliderField } from "@/components/AdvancedOptions";
 import {
   bookletSequence,
@@ -510,6 +512,7 @@ function nupGrid(mode: NUpMode): { cols: number; rows: number } {
 export function NUpTool() {
   const initial = useInitialFiles();
   const pdf = usePdfFile(initial);
+  const { thumbs } = usePdfThumbs(pdf.bytes, { width: 180, quality: 0.7, max: 9 });
   const prefs = useToolPreferences("n-up", {
     mode: "2" as NUpMode,
     paper: "a4" as PaperKey,
@@ -675,6 +678,26 @@ export function NUpTool() {
                 {option.label}
               </button>
             ))}
+          </div>
+
+          <div className="rounded-xl border border-line bg-bone-deep/25 p-3">
+            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink/70">
+              <Eye className="h-3.5 w-3.5 text-forest" /> Sheet preview
+            </p>
+            <div
+              className="mx-auto grid max-w-[360px] overflow-hidden rounded-md border border-line bg-white p-2 shadow-soft"
+              style={{ aspectRatio: `${sheet.w} / ${sheet.h}`, gridTemplateColumns: `repeat(${mode === "booklet" ? 2 : grid.cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`, gap: `${Math.max(1, prefs.value.gap * 1.6)}px`, padding: `${Math.max(4, prefs.value.margin * 1.6)}px` }}
+              role="img"
+              aria-label={`Sheet preview: ${mode === "booklet" ? "booklet" : `${perSheet} pages per sheet`}, ${sheet.w} by ${sheet.h} points`}
+            >
+              {thumbs.slice(0, perSheet).map((thumb) => (
+                <img key={thumb.page} src={thumb.dataUrl} alt="" className={cn("h-full w-full object-contain", prefs.value.border && "border border-line")} loading="lazy" decoding="async" />
+              ))}
+              {Array.from({ length: Math.max(0, perSheet - thumbs.length) }).map((_, index) => (
+                <span key={`empty-${index}`} className="rounded-sm bg-bone-deep/40" />
+              ))}
+            </div>
+            <p className="mt-1.5 text-center text-[10px] text-muted">Approximate sheet layout; export uses precise PDF points.</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -865,12 +888,14 @@ export function HeadersFootersTool() {
   const [footer, setFooter] = useState<SlotTexts>({ left: "", center: "Page {page} of {total}", right: "" });
   const [activeSlot, setActiveSlot] = useState<SlotKey>("footer-center");
   const [range, setRange] = useState("");
+  const [previewPage, setPreviewPage] = useState(1);
   const [error, setError] = useState("");
   const { job, result, run, clear } = useRunner<{ bytes: Uint8Array; name: string; pages: number; skipped: number }>();
 
   useEffect(() => {
     clear();
     setError("");
+    setPreviewPage(1);
   }, [pdf.bytes, clear]);
 
   const templates = [
@@ -977,6 +1002,52 @@ export function HeadersFootersTool() {
       <SinglePdfInput state={pdf} acceptLabel="A PDF for headers & footers" />
       {pdf.bytes && (
         <>
+          <LivePagePreview
+            bytes={pdf.bytes}
+            page={previewPage}
+            pageCount={pdf.pageCount}
+            onPageChange={setPreviewPage}
+            label={`Preview of page ${previewPage} with header and footer placements`}
+            children={({ pageWidth, pageHeight, scale }) => {
+              const sampleVars = {
+                page: previewPage,
+                total: pdf.pageCount,
+                title: pdf.file ? baseName(pdf.file.name) : "Document",
+                filename: pdf.file?.name ?? "document.pdf",
+                date: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+                bates: "",
+              };
+              const mapped = (slots: SlotTexts) => ({
+                left: replacePlaceholders(slots.left.replace(/\{pages\}/gi, "{total}"), sampleVars),
+                center: replacePlaceholders(slots.center.replace(/\{pages\}/gi, "{total}"), sampleVars),
+                right: replacePlaceholders(slots.right.replace(/\{pages\}/gi, "{total}"), sampleVars),
+              });
+              const headerText = mapped(header);
+              const footerText = mapped(footer);
+              const margin = prefs.value.margin * MM * scale;
+              const font = prefs.value.size * scale;
+              const line = (atTop: boolean, text: SlotTexts) => (
+                <div className="absolute left-0 right-0 grid grid-cols-3 gap-2 px-2" style={{ [atTop ? "top" : "bottom"]: Math.max(4, margin) }}>
+                  <span style={{ fontSize: font, color: prefs.value.color }} className="truncate">{text.left}</span>
+                  <span style={{ fontSize: font, color: prefs.value.color }} className="truncate text-center">{text.center}</span>
+                  <span style={{ fontSize: font, color: prefs.value.color }} className="truncate text-right">{text.right}</span>
+                </div>
+              );
+              return (
+                <div className="pointer-events-none absolute inset-0" style={{ opacity: 0.92 }}>
+                  {line(true, headerText)}
+                  {line(false, footerText)}
+                  {prefs.value.rule && (
+                    <>
+                      <span className="absolute left-2 right-2 border-t" style={{ top: Math.max(4, margin + font + 3), borderColor: prefs.value.color, opacity: 0.35 }} />
+                      <span className="absolute left-2 right-2 border-t" style={{ bottom: Math.max(4, margin + font + 3), borderColor: prefs.value.color, opacity: 0.35 }} />
+                    </>
+                  )}
+                  <span className="sr-only">{pageWidth} by {pageHeight} point page</span>
+                </div>
+              );
+            }}
+          />
           <div className="flex flex-wrap gap-1.5">
             <span className="mr-1 self-center text-[10.5px] font-semibold uppercase tracking-[0.09em] text-ink/75">Presets</span>
             {templates.map((template) => (
@@ -1205,6 +1276,7 @@ export function BatesTool() {
   });
   const [extraFiles, setExtraFiles] = useState<File[]>([]);
   const [range, setRange] = useState("");
+  const [previewPage, setPreviewPage] = useState(1);
   const [error, setError] = useState("");
   const { job, result, run, clear } = useRunner<{
     kind: "pdf" | "zip";
@@ -1220,6 +1292,7 @@ export function BatesTool() {
     clear();
     setError("");
     setExtraFiles([]);
+    setPreviewPage(1);
   }, [pdf.bytes, clear]);
 
   const label = (index: number) => {
@@ -1347,6 +1420,28 @@ export function BatesTool() {
       <SinglePdfInput state={pdf} acceptLabel="A PDF to Bates-number" />
       {pdf.bytes && (
         <>
+          <LivePagePreview
+            bytes={pdf.bytes}
+            page={previewPage}
+            pageCount={pdf.pageCount}
+            onPageChange={setPreviewPage}
+            label={`Preview of page ${previewPage} with Bates number ${sample} and stamp ${prefs.value.stamp || "none"}`}
+            children={({ pageWidth, pageHeight, scale }) => {
+              const margin = prefs.value.margin * MM * scale;
+              const size = prefs.value.size * scale;
+              const width = sample.length * size * 0.56;
+              const x = prefs.value.position.endsWith("left") ? margin : prefs.value.position.endsWith("center") ? (pageWidth * scale - width) / 2 : pageWidth * scale - margin - width;
+              const y = prefs.value.position.startsWith("top") ? margin : pageHeight * scale - margin - size;
+              return (
+                <div className="pointer-events-none absolute inset-0">
+                  <span className="absolute" style={{ left: x, top: y, fontSize: size, color: prefs.value.color }}>{sample}</span>
+                  {prefs.value.stamp.trim() && (
+                    <span className="absolute" style={{ left: x, top: y + size + 2, fontSize: Math.max(6, size * 0.68), color: prefs.value.color, opacity: 0.75 }}>{prefs.value.stamp}</span>
+                  )}
+                </div>
+              );
+            }}
+          />
           <div className="space-y-2 rounded-xl border border-line bg-paper p-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink/60">Prefix</span>

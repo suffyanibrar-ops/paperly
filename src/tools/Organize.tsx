@@ -18,7 +18,7 @@ import {
   Wand2,
 } from "lucide-react";
 import JSZip from "jszip";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   PDFDocument,
   baseName,
@@ -48,6 +48,7 @@ import {
   inputClass,
 } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
+import { LivePagePreview } from "@/components/LivePagePreview";
 import { PagePicker } from "@/components/PagePicker";
 import {
   AdvancedOptions,
@@ -1522,6 +1523,7 @@ export function RotateTool() {
   const pdf = usePdfFile(initial);
   const { thumbs, loading: thumbsLoading } = usePdfThumbs(pdf.bytes, { width: 150, quality: 0.7, max: 60 });
   const [range, setRange] = useState("");
+  const [previewPage, setPreviewPage] = useState(1);
   const [dims, setDims] = useState<{ width: number; height: number; rotation: number }[]>([]);
   const [error, setError] = useState("");
   const prefs = useToolPreferences("rotate", { angle: 90 as 90 | 180 | 270, skipRotated: false, badges: true });
@@ -1531,6 +1533,7 @@ export function RotateTool() {
 
   useEffect(() => {
     setRange("");
+    setPreviewPage(1);
     clear();
     setError("");
   }, [pdf.bytes, clear]);
@@ -1641,6 +1644,14 @@ export function RotateTool() {
       <SinglePdfInput state={pdf} acceptLabel="A PDF to rotate" />
       {pdf.bytes && (
         <>
+          <LivePagePreview
+            bytes={pdf.bytes}
+            page={previewPage}
+            pageCount={pdf.pageCount}
+            onPageChange={setPreviewPage}
+            rotation={angle}
+            label={`Preview of page ${previewPage} rotated ${angle} degrees`}
+          />
           <div>
             <StepHeader step={2} title="Choose rotation" />
             <Segmented
@@ -1866,10 +1877,11 @@ interface CropResult {
   to: { w: number; h: number };
 }
 
+const clampCrop = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
 export function CropTool() {
   const initial = useInitialFiles();
   const pdf = usePdfFile(initial);
-  const { thumbs } = usePdfThumbs(pdf.bytes, { width: 420, quality: 0.8, max: 1 });
   const prefs = useToolPreferences("crop", {
     unit: "mm" as CropUnit,
     top: 8,
@@ -1883,9 +1895,22 @@ export function CropTool() {
   const [paper, setPaper] = useState("none");
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [detecting, setDetecting] = useState(false);
+  const [previewPage, setPreviewPage] = useState(1);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const { job, result, run, clear } = useRunner<CropResult>();
+  const cropDragRef = useRef<null | {
+    mode: "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+    startX: number;
+    startY: number;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    pageW: number;
+    pageH: number;
+    scale: number;
+  }>(null);
 
   const unit = prefs.value.unit;
   const margins = { top: prefs.value.top, right: prefs.value.right, bottom: prefs.value.bottom, left: prefs.value.left };
@@ -1917,6 +1942,7 @@ export function CropTool() {
     setError("");
     setNote("");
     setPaper("none");
+    setPreviewPage(1);
   }, [pdf.bytes, clear]);
 
   const pageW = size?.width ?? 595.28;
@@ -1953,6 +1979,98 @@ export function CropTool() {
     });
     setNote("");
     clear();
+  };
+
+  const setCropPoints = (l: number, t: number, r: number, b: number, width: number, height: number) => {
+    prefs.patch({
+      left: Math.round(pointsToUnit(Math.max(0, l), unit, width) * 10) / 10,
+      top: Math.round(pointsToUnit(Math.max(0, t), unit, height) * 10) / 10,
+      right: Math.round(pointsToUnit(Math.max(0, r), unit, width) * 10) / 10,
+      bottom: Math.round(pointsToUnit(Math.max(0, b), unit, height) * 10) / 10,
+    });
+    clear();
+    setNote("");
+  };
+
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const drag = cropDragRef.current;
+      if (!drag) return;
+      const dx = (event.clientX - drag.startX) / drag.scale;
+      const dy = (event.clientY - drag.startY) / drag.scale;
+      const min = 36;
+      const width = drag.pageW - drag.left - drag.right;
+      const height = drag.pageH - drag.top - drag.bottom;
+      let l = drag.left;
+      let t = drag.top;
+      let r = drag.right;
+      let b = drag.bottom;
+      if (drag.mode === "move") {
+        l = clampCrop(drag.left + dx, 0, drag.pageW - width);
+        t = clampCrop(drag.top + dy, 0, drag.pageH - height);
+        r = drag.pageW - width - l;
+        b = drag.pageH - height - t;
+      } else {
+        if (drag.mode.includes("w")) l = clampCrop(drag.left + dx, 0, drag.pageW - drag.right - min);
+        if (drag.mode.includes("e")) r = clampCrop(drag.right - dx, 0, drag.pageW - drag.left - min);
+        if (drag.mode.includes("n")) t = clampCrop(drag.top + dy, 0, drag.pageH - drag.bottom - min);
+        if (drag.mode.includes("s")) b = clampCrop(drag.bottom - dy, 0, drag.pageH - drag.top - min);
+      }
+      if (!event.shiftKey) {
+        const sx = 4 / drag.scale;
+        const sy = 4 / drag.scale;
+        if (l < sx) l = 0;
+        if (t < sy) t = 0;
+        if (r < sx) r = 0;
+        if (b < sy) b = 0;
+      }
+      setCropPoints(l, t, r, b, drag.pageW, drag.pageH);
+    };
+    const up = () => {
+      cropDragRef.current = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  });
+
+  const beginCropDrag = (
+    event: ReactPointerEvent,
+    mode: "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se",
+    geom: { pageW: number; pageH: number; scale: number },
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    cropDragRef.current = {
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      left: unitToPoints(margins.left, unit, geom.pageW),
+      top: unitToPoints(margins.top, unit, geom.pageH),
+      right: unitToPoints(margins.right, unit, geom.pageW),
+      bottom: unitToPoints(margins.bottom, unit, geom.pageH),
+      pageW: geom.pageW,
+      pageH: geom.pageH,
+      scale: geom.scale,
+    };
+  };
+
+  const nudgeCrop = (dx: number, dy: number, geom: { pageW: number; pageH: number }) => {
+    const left = unitToPoints(margins.left, unit, geom.pageW);
+    const right = unitToPoints(margins.right, unit, geom.pageW);
+    const top = unitToPoints(margins.top, unit, geom.pageH);
+    const bottom = unitToPoints(margins.bottom, unit, geom.pageH);
+    const width = geom.pageW - left - right;
+    const height = geom.pageH - top - bottom;
+    const nextLeft = clampCrop(left + dx, 0, geom.pageW - width);
+    const nextTop = clampCrop(top + dy, 0, geom.pageH - height);
+    setCropPoints(nextLeft, nextTop, geom.pageW - width - nextLeft, geom.pageH - height - nextTop, geom.pageW, geom.pageH);
   };
 
   const presets = [
@@ -2259,31 +2377,67 @@ export function CropTool() {
             </div>
 
             <div>
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink/75">Preview · page 1</p>
-              <div className="relative overflow-hidden rounded-lg border border-line bg-white p-2.5">
-                {thumbs[0] ? (
-                  <div className="relative">
-                    <img src={thumbs[0].dataUrl} alt="First page preview" className="w-full opacity-85" loading="lazy" decoding="async" />
-                    <div className="pointer-events-none absolute inset-0 bg-ink/10" />
-                    <div
-                      className="pointer-events-none absolute border-2 border-clay bg-white/0 shadow-[0_0_0_9999px_rgba(38,49,43,0.08)]"
-                      style={{
-                        top: `${Math.min(49, Math.max(0, (topPt / pageH) * 100))}%`,
-                        bottom: `${Math.min(49, Math.max(0, (bottomPt / pageH) * 100))}%`,
-                        left: `${Math.min(49, Math.max(0, (leftPt / pageW) * 100))}%`,
-                        right: `${Math.min(49, Math.max(0, (rightPt / pageW) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <div className="flex aspect-[3/4] animate-pulse items-center justify-center bg-bone-deep text-[11px] text-ink/70">
-                    Rendering preview…
-                  </div>
-                )}
-              </div>
+              <LivePagePreview
+                bytes={pdf.bytes}
+                page={previewPage}
+                pageCount={pdf.pageCount}
+                onPageChange={(next) => {
+                  setPreviewPage(next);
+                  cropDragRef.current = null;
+                }}
+                label={`Crop preview of page ${previewPage}: ${formatMargin(leftPt, pageW)} left, ${formatMargin(rightPt, pageW)} right, ${formatMargin(topPt, pageH)} top, ${formatMargin(bottomPt, pageH)} bottom`}
+                children={({ pageWidth, pageHeight, scale }) => {
+                  const l = unitToPoints(margins.left, unit, pageWidth);
+                  const r = unitToPoints(margins.right, unit, pageWidth);
+                  const t = unitToPoints(margins.top, unit, pageHeight);
+                  const b = unitToPoints(margins.bottom, unit, pageHeight);
+                  const geom = { pageW: pageWidth, pageH: pageHeight, scale };
+                  const handles: { mode: "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se"; label: string; style: React.CSSProperties }[] = [
+                    { mode: "nw", label: "Top left corner", style: { left: -12, top: -12 } },
+                    { mode: "n", label: "Top edge", style: { left: "50%", top: -12, transform: "translateX(-50%)" } },
+                    { mode: "ne", label: "Top right corner", style: { right: -12, top: -12 } },
+                    { mode: "e", label: "Right edge", style: { right: -12, top: "50%", transform: "translateY(-50%)" } },
+                    { mode: "se", label: "Bottom right corner", style: { right: -12, bottom: -12 } },
+                    { mode: "s", label: "Bottom edge", style: { left: "50%", bottom: -12, transform: "translateX(-50%)" } },
+                    { mode: "sw", label: "Bottom left corner", style: { left: -12, bottom: -12 } },
+                    { mode: "w", label: "Left edge", style: { left: -12, top: "50%", transform: "translateY(-50%)" } },
+                  ];
+                  return (
+                    <div className="absolute inset-0" style={{ touchAction: "none" }}>
+                      <div
+                        role="group"
+                        tabIndex={0}
+                        aria-label={`Crop rectangle. ${formatMargin(l, pageWidth)} left, ${formatMargin(r, pageWidth)} right, ${formatMargin(t, pageHeight)} top, ${formatMargin(b, pageHeight)} bottom. Arrow keys move; Shift moves 10 points.`}
+                        onPointerDown={(event) => beginCropDrag(event, "move", geom)}
+                        onKeyDown={(event) => {
+                          if (!event.key.startsWith("Arrow")) return;
+                          event.preventDefault();
+                          const step = event.shiftKey ? 10 : 1;
+                          if (event.key === "ArrowLeft") nudgeCrop(-step, 0, geom);
+                          if (event.key === "ArrowRight") nudgeCrop(step, 0, geom);
+                          if (event.key === "ArrowUp") nudgeCrop(0, -step, geom);
+                          if (event.key === "ArrowDown") nudgeCrop(0, step, geom);
+                        }}
+                        className="absolute cursor-move border-2 border-clay bg-transparent shadow-[0_0_0_9999px_rgba(18,33,26,0.48)] outline-none focus-visible:ring-2 focus-visible:ring-lime focus-visible:ring-offset-2"
+                        style={{ left: l * scale, top: t * scale, width: Math.max(12, (pageWidth - l - r) * scale), height: Math.max(12, (pageHeight - t - b) * scale) }}
+                      >
+                        {handles.map((handle) => (
+                          <button
+                            key={handle.mode}
+                            type="button"
+                            aria-label={`Drag ${handle.label}`}
+                            onPointerDown={(event) => beginCropDrag(event, handle.mode, geom)}
+                            className="absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none rounded-full border-2 border-paper bg-clay shadow-soft focus-visible:ring-2 focus-visible:ring-lime"
+                            style={handle.style}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                }}
+              />
               <p className="mt-1.5 text-[10.5px] leading-snug text-muted">
-                The clear rectangle is what remains. Content outside the crop box stays in the file but is not shown or
-                printed.
+                Drag the box or its handles. Arrow keys nudge 1 pt (Shift = 10 pt); numeric fields stay in sync.
               </p>
               <div className="mt-2 rounded-lg border border-line bg-bone-deep/30 px-2.5 py-2 text-[11px] leading-relaxed text-ink/70">
                 <p className="font-semibold text-ink">
