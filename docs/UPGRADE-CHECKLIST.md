@@ -2,7 +2,15 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
-## Phase 2 — Editor maturity (this cycle)
+## Phase 1.3 — PDF font packs (this cycle)
+
+- Added ten self-hosted Latin TTFs: Inter, Roboto, Open Sans, Lato (regular+bold), Noto Serif, JetBrains Mono.
+- Added grouped `PdfFontSelect` and `src/lib/fontPacks.ts`; fontkit is dynamically imported only when a custom font is exported.
+- Wired custom fonts into Edit PDF, Watermark, Page Numbers, Headers & Footers and Bates. Preview uses the same self-hosted face; output embeds the TTF with subsetting.
+- Verified: Inter export embeds `Inter-Regular` and remains searchable (`Custom Inter font` extracted); no external requests; initial entry unchanged.
+- Fill-forms appearance fonts and same-origin OCR language data remain separate work.
+
+## Phase 2 — Editor maturity (previous cycle)
 
 - 2.1 added a reusable floating element toolbar: font size, colour, auto-fit, lock, duplicate, delete, bring-to-front/back.
 - 2.2 text boxes wrap at width, width resizing grows height, auto-fit shrinks text to the box, multi-line paste/Enter remain supported.
@@ -117,7 +125,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 
 ## Next batch
 
-1. Phase 1.3 custom PDF font packs — needs `@cantoo/fontkit` plus committed font binaries.
+1. Fill-forms appearance fonts and same-origin OCR language packs.
 2. PDF → Excel/PPT fidelity and remaining tools.
 3. Clear-session control in Help/settings.
 4. Rubber-band selection refinement if required.

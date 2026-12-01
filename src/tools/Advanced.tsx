@@ -57,6 +57,8 @@ import {
 } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
 import { LivePagePreview } from "@/components/LivePagePreview";
+import { PdfFontSelect } from "@/components/FontPicker";
+import type { PdfFontFamily } from "@/lib/fontPacks";
 import { AdvancedOptions, NumberField, OptionNote, OptionsGrid, SliderField } from "@/components/AdvancedOptions";
 import {
   bookletSequence,
@@ -877,7 +879,7 @@ export function HeadersFootersTool() {
   const initial = useInitialFiles();
   const pdf = usePdfFile(initial);
   const prefs = useToolPreferences("headers-footers", {
-    family: "Helvetica" as "Helvetica" | "Times" | "Courier",
+    family: "Helvetica" as PdfFontFamily,
     size: 8.5,
     color: "#5c6a61",
     margin: 14,
@@ -1150,17 +1152,7 @@ export function HeadersFootersTool() {
           <AdvancedOptions scope="headers-footers" badge="5 controls" description="Typography and position" onReset={prefs.reset}>
             <OptionsGrid>
               <Field label="Typeface">
-                <Select
-                  value={prefs.value.family}
-                  onChange={(event) => {
-                    prefs.set("family", event.target.value as "Helvetica" | "Times" | "Courier");
-                    clear();
-                  }}
-                >
-                  <option value="Helvetica">Sans (Helvetica)</option>
-                  <option value="Times">Serif (Times)</option>
-                  <option value="Courier">Mono (Courier)</option>
-                </Select>
+                <PdfFontSelect value={prefs.value.family} onChange={(family) => { prefs.set("family", family); clear(); }} />
               </Field>
               <NumberField
                 label="Font size"
@@ -1273,6 +1265,7 @@ export function BatesTool() {
     margin: 14,
     stamp: "CONFIDENTIAL",
     restartPerFile: false,
+    family: "Helvetica" as PdfFontFamily,
   });
   const [extraFiles, setExtraFiles] = useState<File[]>([]);
   const [range, setRange] = useState("");
@@ -1335,8 +1328,8 @@ export function BatesTool() {
         if (prefs.value.restartPerFile) counter = prefs.value.start;
         const bytes = fileIndex === 0 ? (pdf.bytes as ArrayBuffer) : await files[fileIndex].arrayBuffer();
         const doc = await openPdfLib(bytes);
-        const font = await doc.embedFont(StandardFonts.Helvetica);
-        const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+        const font = await layoutFont(doc, prefs.value.family);
+        const bold = await layoutFont(doc, prefs.value.family, true);
         const all = doc.getPages();
         const pages = uniqueInOrder(parseRanges(range, doc.getPageCount()));
         for (let index = 0; index < pages.length; index++) {
@@ -1502,6 +1495,9 @@ export function BatesTool() {
                   }}
                   className={cn(inputClass, "tabular-nums")}
                 />
+              </Field>
+              <Field label="Typeface">
+                <PdfFontSelect value={prefs.value.family} onChange={(family) => prefs.set("family", family)} />
               </Field>
               <Field label="Digits" hint={`${prefs.value.digits} digits, zero-padded`}>
                 <Select

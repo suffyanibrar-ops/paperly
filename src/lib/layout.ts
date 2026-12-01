@@ -1,4 +1,5 @@
-import { PDFDocument, degrees, rgb, StandardFonts, type PDFEmbeddedPage, type PDFFont } from "@cantoo/pdf-lib";
+import { PDFDocument, degrees, rgb, type PDFEmbeddedPage, type PDFFont } from "@cantoo/pdf-lib";
+import { resolveEmbeddedFont, type PdfFontFamily } from "@/lib/fontPacks";
 import { hexToRgb, safePdfText } from "@/lib/pdf";
 
 /* ------------------------------------------------------------------ *
@@ -171,13 +172,8 @@ export function drawSlots(
 export const DATE_VARS = () => new Date();
 
 /** Small helper: font for a chosen family. */
-export async function layoutFont(doc: PDFDocument, family: "Helvetica" | "Times" | "Courier", bold = false): Promise<PDFFont> {
-  const map = {
-    Helvetica: bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica,
-    Times: bold ? StandardFonts.TimesRomanBold : StandardFonts.TimesRoman,
-    Courier: bold ? StandardFonts.CourierBold : StandardFonts.Courier,
-  };
-  return doc.embedFont(map[family]);
+export async function layoutFont(doc: PDFDocument, family: PdfFontFamily, bold = false): Promise<PDFFont> {
+  return resolveEmbeddedFont(doc, family, bold);
 }
 
 export function rgbWhite() {

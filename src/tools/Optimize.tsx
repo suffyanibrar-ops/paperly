@@ -3,7 +3,6 @@ import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, type PDFRef } from
 import { useEffect, useState, type CSSProperties } from "react";
 import {
   PDFDocument,
-  StandardFonts,
   baseName,
   dataUrlToBytes,
   formatBytes,
@@ -15,6 +14,8 @@ import {
   sanitizeName,
 } from "@/lib/pdf";
 import { useInitialFiles, usePdfFile, usePdfThumbs } from "@/lib/usePdf";
+import { resolveEmbeddedFont, type PdfFontFamily } from "@/lib/fontPacks";
+import { PdfFontSelect } from "@/components/FontPicker";
 import {
   Alert,
   Button,
@@ -1244,6 +1245,7 @@ function pageLabel(format: PageFormat, template: string, page: number, pages: nu
 }
 
 type PageNumberPreferences = {
+  family: PdfFontFamily;
   format: PageFormat;
   template: string;
   position: GridPosition;
@@ -1269,6 +1271,7 @@ export function PageNumbersTool() {
   const pdf = usePdfFile(initial);
   const { thumbs } = usePdfThumbs(pdf.bytes, { width: 380, quality: 0.8, max: 1 });
   const opts = useToolPreferences("page-numbers", {
+    family: "Helvetica" as PdfFontFamily,
     format: "slash" as PageFormat,
     template: "Page {page} of {pages}",
     position: "bottom-center" as GridPosition,
@@ -1317,7 +1320,7 @@ export function PageNumbersTool() {
         throw new Error("Every selected page is skipped. Turn off “Skip the first page” or select more pages.");
       }
       const doc = await openPdfLib(source);
-      const font = await doc.embedFont(opts.value.bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
+      const font = await resolveEmbeddedFont(doc, opts.value.family, opts.value.bold);
       const all = doc.getPages();
       const marginPt = marginMm * MM;
       targets.forEach((pageNumber) => {
@@ -1517,6 +1520,9 @@ export function PageNumbersTool() {
                 />
                 <Field label="Text colour">
                   <ColorInput value={opts.value.color} onChange={(color) => update({ color })} label="Page number colour" />
+                </Field>
+                <Field label="Typeface">
+                  <PdfFontSelect value={opts.value.family} onChange={(family) => update({ family })} />
                 </Field>
                 <Switch
                   label="Bold numbers"

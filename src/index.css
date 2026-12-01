@@ -438,3 +438,76 @@ html {
   font-display: swap;
   src: url("/fonts/Great-Vibes.woff2") format("woff2");
 }
+
+
+/* PDF font packs — self-hosted, loaded only when selected */
+@font-face {
+  font-family: "paperly-inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-inter-400.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/pdf-inter-700.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-roboto";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-roboto-400.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-roboto";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/pdf-roboto-700.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-open-sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-open-sans-400.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-open-sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/pdf-open-sans-700.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-lato";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-lato-400.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-lato";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/pdf-lato-700.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-noto-serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-noto-serif-400.ttf") format("truetype");
+}
+@font-face {
+  font-family: "paperly-jetbrains-mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/pdf-jetbrains-mono-400.ttf") format("truetype");
+}

@@ -85,6 +85,8 @@ import {
   inputClass,
 } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
+import { PdfFontSelect } from "@/components/FontPicker";
+import { fontCss, isCustomFont, resolveEmbeddedFont, PDF_FONT_OPTIONS, type CustomFontId, type PdfFontFamily } from "@/lib/fontPacks";
 import { EditorFloatingToolbar } from "@/components/EditorFloatingToolbar";
 import { AdvancedOptions, NumberField, OptionsGrid, SliderField, OptionNote } from "@/components/AdvancedOptions";
 import { cn } from "@/utils/cn";
@@ -434,7 +436,7 @@ export function SignatureStudio({
  * EDIT PDF
  * ------------------------------------------------------------------ */
 type ElType = "text" | "rect" | "ellipse" | "line" | "arrow" | "highlight" | "whiteout" | "image" | "signature" | "pen" | "marker" | "note";
-type ElFont = "helvetica" | "times" | "courier";
+type ElFont = "helvetica" | "times" | "courier" | CustomFontId;
 type TextRun = { id: string; text: string; x: number; y: number; w: number; h: number; fontSize: number; fontFamily: ElFont };
 type ElAlign = "left" | "center" | "right";
 
@@ -501,6 +503,11 @@ const FONT_OPTIONS: { value: ElFont; label: string; css: string }[] = [
   { value: "helvetica", label: "Helvetica (sans)", css: "Helvetica, Arial, sans-serif" },
   { value: "times", label: "Times (serif)", css: '"Times New Roman", Times, serif' },
   { value: "courier", label: "Courier (mono)", css: '"Courier New", Courier, monospace' },
+  ...PDF_FONT_OPTIONS.filter((option) => option.css).map((option) => ({
+    value: option.value as ElFont,
+    label: option.label,
+    css: option.css!,
+  })),
 ];
 
 const ALIGN_OPTIONS: { id: ElAlign; label: string; icon: typeof Move }[] = [
@@ -1233,7 +1240,9 @@ export function EditPdfTool() {
         const key = `${el.fontFamily}:${el.bold}:${el.italic}`;
         const cached = fontCache.get(key);
         if (cached) return cached;
-        const embedded = await doc.embedFont(standardFor(el.fontFamily, el.bold, el.italic));
+        const embedded = isCustomFont(el.fontFamily)
+          ? await resolveEmbeddedFont(doc, el.fontFamily, el.bold)
+          : await doc.embedFont(standardFor(el.fontFamily, el.bold, el.italic));
         fontCache.set(key, embedded);
         return embedded;
       };
@@ -3174,7 +3183,18 @@ const MM = 2.834645669;
 type WmRow = "top" | "middle" | "bottom";
 type WmCol = "left" | "center" | "right";
 type WmTiling = "single" | "grid" | "diagonal";
-type WmFamily = "helvetica" | "times" | "courier";
+type WmFamily = "helvetica" | "times" | "courier" | CustomFontId;
+const WM_FONT_MAP: Record<WmFamily, PdfFontFamily> = {
+  helvetica: "Helvetica",
+  times: "Times",
+  courier: "Courier",
+  inter: "inter",
+  roboto: "roboto",
+  "open-sans": "open-sans",
+  lato: "lato",
+  "noto-serif": "noto-serif",
+  "jetbrains-mono": "jetbrains-mono",
+};
 
 /**
  * Move the content stream pdf-lib just appended for this page in front of the
@@ -3288,15 +3308,7 @@ export function WatermarkTool() {
     await job.run(async ({ report, step, throwIfCancelled }) => {
       const doc = await openPdfLib(source);
       const allPages = doc.getPages();
-      const fonts = await embedFonts(doc);
-      const font =
-        value.family === "times"
-          ? await doc.embedFont(value.bold ? StandardFonts.TimesRomanBold : StandardFonts.TimesRoman)
-          : value.family === "courier"
-            ? await doc.embedFont(value.bold ? StandardFonts.CourierBold : StandardFonts.Courier)
-            : value.bold
-              ? fonts.bold
-              : fonts.regular;
+      const font = await resolveEmbeddedFont(doc, WM_FONT_MAP[value.family], value.bold);
       const text = safePdfText(value.text);
       let embedded: Awaited<ReturnType<typeof doc.embedPng>> | null = null;
       if (value.kind === "image" && imageData) embedded = await doc.embedPng(dataUrlToBytes(imageData));
@@ -3421,8 +3433,10 @@ export function WatermarkTool() {
 
   const previewTextStyle = {
     color: value.color,
-    fontFamily:
+    fontFamily: fontCss(
+      WM_FONT_MAP[value.family],
       value.family === "times" ? "Georgia, serif" : value.family === "courier" ? '"Courier New", monospace' : "Helvetica, Arial, sans-serif",
+    ),
     fontWeight: value.bold ? 700 : 400,
     fontSize: value.size * 0.34,
     whiteSpace: "nowrap" as const,
@@ -3513,11 +3527,7 @@ export function WatermarkTool() {
                     <ColorInput value={value.color} onChange={(v) => prefs.set("color", v)} label="Watermark colour" />
                   </Field>
                   <Field label="Font">
-                    <Select value={value.family} onChange={(e) => prefs.set("family", e.target.value as WmFamily)}>
-                      <option value="helvetica">Helvetica</option>
-                      <option value="times">Times</option>
-                      <option value="courier">Courier</option>
-                    </Select>
+                    <PdfFontSelect value={WM_FONT_MAP[value.family]} onChange={(family) => prefs.set("family", (Object.entries(WM_FONT_MAP).find(([, mapped]) => mapped === family)?.[0] ?? "helvetica") as WmFamily)} />
                   </Field>
                   <Field label="Weight">
                     <button
