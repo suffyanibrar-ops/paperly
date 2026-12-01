@@ -79,6 +79,12 @@ export function SinglePdfInput({
         }
       />
       {state.loading && <Progress label="Reading your PDF locally…" />}
+      {!state.loading && !state.error && (state.file.size > 80 * 1024 * 1024 || state.pageCount > 300) && (
+        <Alert tone="warning" title="Large document">
+          This file is processed entirely in memory ({formatBytes(state.file.size)} · {state.pageCount.toLocaleString()} pages). Close other tabs
+          before starting. On phones or tablets, prefer a page range or split the PDF first; desktop Chrome has the most headroom.
+        </Alert>
+      )}
       {state.error && (
         <Alert tone="error" title="That file won’t open">
           {state.error}{" "}

@@ -115,11 +115,13 @@ function imageObjectToDataUrl(value: unknown): PageImage | null {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   if (!context) return null;
-  if (typeof ImageBitmap !== "undefined" && value instanceof ImageBitmap) {
-    if (!value.width || !value.height) return null;
-    canvas.width = value.width;
-    canvas.height = value.height;
-    context.drawImage(value, 0, 0);
+  const bitmap = (value as { bitmap?: ImageBitmap }).bitmap;
+  if (typeof ImageBitmap !== "undefined" && (value instanceof ImageBitmap || (bitmap && bitmap instanceof ImageBitmap))) {
+    const source = value instanceof ImageBitmap ? value : bitmap!;
+    if (!source.width || !source.height) return null;
+    canvas.width = source.width;
+    canvas.height = source.height;
+    context.drawImage(source, 0, 0);
   } else {
     const raw = value as { data?: Uint8Array | Uint8ClampedArray; width?: number; height?: number; kind?: number };
     const width = Number(raw.width ?? 0);
@@ -215,12 +217,18 @@ async function readPageImages(doc: PDFDocumentProxy, pageNumber: number, limit =
     } catch {
       /* A page that cannot render simply yields no pictures. */
     }
-    const store = page.objs as unknown as ObjectStore;
+    const stores = [page.objs, page.commonObjs] as unknown as ObjectStore[];
     const found: PageImage[] = [...inline];
     for (const name of names) {
       if (found.length >= limit) break;
-      const image = await resolveObject(store, name);
-      if (image) found.push(image);
+      for (const store of stores) {
+        if (!store?.has(name)) continue;
+        const image = await resolveObject(store, name);
+        if (image) {
+          found.push(image);
+          break;
+        }
+      }
     }
     return found.slice(0, limit);
   } catch {
@@ -237,13 +245,14 @@ interface WordResult {
   pages: number;
   images: number;
   sparsePages: number[];
+  visual?: boolean;
 }
 
 export function PdfToWordTool() {
   const initial = useInitialFiles();
   const pdf = usePdfFile(initial);
   const opts = useToolPreferences("pdf-to-word", {
-    layout: "flow" as "flow" | "positioned",
+    layout: "flow" as "flow" | "positioned" | "visual",
     includeImages: true,
     pageBreaks: true,
     headingDetection: true,
@@ -261,6 +270,58 @@ export function PdfToWordTool() {
     void (async () => {
       const output = await job.run(async (reporter) => {
         const pages = parsePageQuery(range, total);
+        if (opts.value.layout === "visual") {
+          const source = await openPdfJs(bytes);
+          const snapshots: Paragraph[] = [];
+          try {
+            for (let index = 0; index < pages.length; index++) {
+              reporter.throwIfCancelled();
+              reporter.report(4 + (index / Math.max(1, pages.length)) * 82, `Rendering page ${pages[index]} as a visual snapshot…`);
+              const rendered = await renderPdfPage(source, pages[index], { targetWidth: 1700, type: "image/jpeg", quality: 0.92 });
+              const maxW = 600;
+              const maxH = 820;
+              const scale = Math.min(maxW / rendered.width, maxH / rendered.height, 1);
+              snapshots.push(
+                new Paragraph({
+                  pageBreakBefore: index > 0 && opts.value.pageBreaks,
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new ImageRun({
+                      type: "jpg",
+                      data: dataUrlToBytes(rendered.dataUrl),
+                      transformation: { width: Math.round(rendered.width * scale), height: Math.round(rendered.height * scale) },
+                    }),
+                  ],
+                }),
+              );
+            }
+          } finally {
+            await source.destroy().catch(() => undefined);
+          }
+          reporter.report(92, "Packaging the Word document…");
+          const visualDoc = new Document({
+            creator: "Paperly",
+            title: baseName(sourceName),
+            description: "Visual page snapshots converted from PDF with Paperly",
+            sections: [
+              {
+                properties: { page: { margin: { top: 720, bottom: 720, left: 720, right: 720 } } },
+                children: snapshots,
+              },
+            ],
+          });
+          const blob = await Packer.toBlob(visualDoc);
+          reporter.report(100, "Done");
+          return {
+            bytes: new Uint8Array(await blob.arrayBuffer()),
+            name: `${sanitizeName(baseName(sourceName))}-visual.docx`,
+            chars: 0,
+            pages: pages.length,
+            images: pages.length,
+            sparsePages: [],
+            visual: true,
+          };
+        }
         reporter.report(2, "Reading the text layer…", describePageQuery(pages, total));
         const extracted = await extractDocument(bytes, {
           pages,
@@ -439,19 +500,22 @@ export function PdfToWordTool() {
             />
             <div>
               <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink/70">Text layout</p>
-              <Segmented<"flow" | "positioned">
+              <Segmented<"flow" | "positioned" | "visual">
                 value={opts.value.layout}
                 onChange={(value) => opts.set("layout", value)}
                 size="sm"
                 options={[
-                  { value: "flow", label: "Flowing paragraphs" },
+                  { value: "flow", label: "Editable flow" },
                   { value: "positioned", label: "Positioned lines" },
+                  { value: "visual", label: "Visual pages" },
                 ]}
               />
               <p className="mt-1.5 text-[11.5px] text-muted">
                 {opts.value.layout === "flow"
-                  ? "Flowing paragraphs read better and edit more naturally in Word."
-                  : "Positioned lines keep each line where it started — better for forms and tables."}
+                  ? "Editable paragraphs with detected headings, lists, alignment and indentation."
+                  : opts.value.layout === "positioned"
+                    ? "Editable lines placed near their original positions — better for forms and irregular layouts."
+                    : "Each page becomes a high-resolution snapshot. Perfect visual fidelity, but text is not editable."}
               </p>
             </div>
           </div>
@@ -529,11 +593,13 @@ export function PdfToWordTool() {
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
           }
-          description={`${result.chars.toLocaleString()} characters · ${result.pages} page${
-            result.pages === 1 ? "" : "s"
-          } · ${result.images} picture${result.images === 1 ? "" : "s"} · editable text`}
+          description={
+            result.visual
+              ? `${result.pages} page${result.pages === 1 ? "" : "s"} embedded as high-resolution snapshots. Layout is preserved; text is not editable in Word.`
+              : `${result.chars.toLocaleString()} characters · ${result.pages} page${result.pages === 1 ? "" : "s"} · ${result.images} picture${result.images === 1 ? "" : "s"} · editable text`
+          }
           facts={[
-            { label: "Layout", value: opts.value.layout === "flow" ? "Flowing" : "Positioned" },
+            { label: "Layout", value: result.visual ? "Visual snapshots" : opts.value.layout === "flow" ? "Editable flow" : "Positioned" },
             { label: "Images", value: result.images ? String(result.images) : "None" },
           ]}
         />

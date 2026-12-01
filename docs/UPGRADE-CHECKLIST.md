@@ -7,7 +7,9 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 - Added `src/lib/wordLayout.ts`: geometry-based heading levels, paragraphs, bullets, alignment and indentation.
 - DOCX now uses real Word Heading 1/2/3 styles, bullet lists, source font sizes (converted to half-points), left indents and centre/right alignment.
 - Preserves page breaks and images; numbered lists keep their visible marker because Word numbering IDs are document-global.
-- Verified by `tests/unit/wordLayout.test.ts` (4 tests) and the existing DOCX output E2E test.
+- Added **Visual pages** mode: each page becomes a high-resolution DOCX snapshot for image-heavy/multi-column PDFs; clearly labeled as non-editable.
+- Fixed the “0 pictures” defect: PDF.js stores decoded images in `page.objs`/`commonObjs` with an `ImageBitmap` wrapper; the converter now reads both.
+- Verified by `tests/unit/wordLayout.test.ts` (4 tests), the DOCX output E2E test, and a manual image+text PDF output check (1 media file embedded).
 
 ## Edit PDF batch (previous cycle)
 
@@ -31,7 +33,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `page-numbers` | Page numbers | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `jpg-to-pdf` | JPG to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-jpg` | PDF to JPG | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `pdf-to-word` | PDF to Word | VERIFIED | Geometry-based headings, paragraphs, bullets, alignment, indentation; DOCX output E2E + 4 layout unit tests. |
+| `pdf-to-word` | PDF to Word | VERIFIED | Geometry headings/bullets/alignment/indent; visual page-snapshot mode; embedded raster images now found via PDF.js page/common stores + bitmap wrapper. DOCX E2E + 4 layout unit tests. |
 | `pdf-to-excel` | PDF to Excel | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-ppt` | PDF to PowerPoint | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `word-to-pdf` | Word to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
@@ -45,7 +47,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `compare` | Compare PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `protect` | Protect PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `unlock` | Unlock PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `ocr` | OCR PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `ocr` | OCR PDF | IMPROVEMENT IN PROGRESS | Added first-run download size and accuracy expectations; engine remains Tesseract CDN cached after first use. |
 | `markdown-to-pdf` | Markdown to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-markdown` | PDF to Markdown | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `resize` | Resize PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |

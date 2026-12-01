@@ -500,7 +500,9 @@ export function OcrTool() {
             <p className="mt-1 text-[11.5px] leading-relaxed text-forest/90">
               Pages are rendered at your chosen resolution and read with Tesseract running in this tab. The resulting searchable PDF overlays an
               invisible text layer on the page image — nothing is uploaded.
-              On first use, the OCR engine and language data download once from a public CDN.
+              On first use, the OCR engine and language data download once from a public CDN — typically 10–15 MB per language — then stay cached
+              for offline use. Accuracy depends on scan quality: straight, well-lit pages work best; photos and rotated pages may need the
+              preprocessing options below.
             </p>
           </div>
 
