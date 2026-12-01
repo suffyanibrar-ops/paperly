@@ -195,7 +195,15 @@ export function OcrTool() {
   const [confidence, setConfidence] = useState<number | null>(null);
   const [rotatedPages, setRotatedPages] = useState<number[]>([]);
   const [pageCount, setPageCount] = useState(0);
-  const [result, setResult] = useState<{ bytes: Uint8Array; name: string; pages: number; words: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{
+    bytes: Uint8Array;
+    name: string;
+    pages: number;
+    words: number;
+    skipped: number;
+    pageResults: { page: number; confidence: number; skipped: boolean }[];
+  } | null>(null);
+  const [textLayerWarning, setTextLayerWarning] = useState(false);
   const [copied, setCopied] = useState(false);
   const aliveRef = useRef(true);
   const cancelRef = useRef(false);
@@ -221,6 +229,32 @@ export function OcrTool() {
       workerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!pdf.bytes) {
+      setTextLayerWarning(false);
+      return;
+    }
+    let alive = true;
+    (async () => {
+      const doc = await openPdfJs(pdf.bytes!);
+      try {
+        const sample = Math.min(doc.numPages, 5);
+        let withText = 0;
+        for (let page = 1; page <= sample; page++) {
+          const content = await (await doc.getPage(page)).getTextContent();
+          const chars = content.items.reduce((sum, item) => sum + ("str" in item ? item.str.replace(/\s/g, "").length : 0), 0);
+          if (chars > 20) withText += 1;
+        }
+        if (alive) setTextLayerWarning(withText / Math.max(1, sample) > 0.6);
+      } finally {
+        await doc.destroy().catch(() => undefined);
+      }
+    })().catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [pdf.bytes]);
 
   const filteredLanguages = useMemo(() => {
     const query = languageQuery.trim().toLowerCase();
@@ -442,6 +476,11 @@ export function OcrTool() {
           pages: pages.length,
           words: wordCount,
           skipped,
+          pageResults: ocrPages.map((page) => ({
+            page: page.page,
+            confidence: Math.round(page.confidence),
+            skipped: page.text.length === 0 && page.words.length === 0,
+          })),
         });
       }
       setProgress(100);
@@ -493,6 +532,12 @@ export function OcrTool() {
       <SinglePdfInput state={pdf} acceptLabel="A scanned PDF" />
       {pdf.bytes && (
         <>
+          {textLayerWarning && (
+            <Alert tone="info" title="This PDF already has searchable text">
+              More than 60% of the sampled pages contain a text layer. OCR may be unnecessary; pages that already have text are skipped by default.
+              Choose “Text only” or narrow the page range if you only need the images.
+            </Alert>
+          )}
           <div className="rounded-xl border border-forest/15 bg-lime/20 p-3.5">
             <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-forest">
               <ScanText className="h-4 w-4" /> Turn scans into selectable, searchable text
@@ -658,6 +703,9 @@ export function OcrTool() {
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {confidence !== null && <Badge tone={confidence >= 80 ? "forest" : confidence >= 60 ? "neutral" : "clay"}>≈ {confidence}% confidence</Badge>}
+              {result?.pageResults.filter((page) => !page.skipped && page.confidence < 60).slice(0, 6).map((page) => (
+                <Badge key={page.page} tone="clay">p.{page.page} · {page.confidence}%</Badge>
+              ))}
               {rotatedPages.length > 0 && <Badge tone="neutral">{rotatedPages.length} auto-rotated</Badge>}
               <Button
                 variant="outline"

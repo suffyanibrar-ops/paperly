@@ -31,6 +31,10 @@ test("edit: formatting, marker, note and cover-and-replace survive export", asyn
   const runs = page.locator('[aria-label^="Replace text:"]');
   await expect(runs.first()).toBeVisible({ timeout: 30_000 });
   await runs.first().click();
+  const inline = page.getByLabel("Edit existing text inline");
+  await expect(inline).toBeVisible();
+  await inline.fill("Inline replacement text");
+  await inline.press("Enter");
 
   await clickAction(page, "Export edited PDF");
   await waitSuccess(page, /Your edited PDF is ready/);
@@ -38,5 +42,6 @@ test("edit: formatting, marker, note and cover-and-replace survive export", asyn
   expect(await pdfPages(file)).toBe(3);
   const text = (await pdfText(file)).join(" ");
   expect(text).toContain("EDITED TEXT 2026");
+  expect(text).toContain("Inline replacement text");
   expect(text).toContain("Reviewer note");
 });

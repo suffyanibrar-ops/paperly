@@ -541,7 +541,9 @@ export function EditPdfTool() {
   const [error, setError] = useState("");
   const [replaceMode, setReplaceMode] = useState(false);
   const [replaceLoading, setReplaceLoading] = useState(false);
+  const [replaceNotice, setReplaceNotice] = useState("");
   const [textRuns, setTextRuns] = useState<TextRun[]>([]);
+  const [inlineEdit, setInlineEdit] = useState<{ run: TextRun; value: string } | null>(null);
   const [draftPoints, setDraftPoints] = useState<{ x: number; y: number }[]>([]);
   const [history, setHistory] = useState<{ past: El[][]; future: El[][] }>({ past: [], future: [] });
   const job = useJob<EditResult>();
@@ -611,6 +613,7 @@ export function EditPdfTool() {
   useEffect(() => {
     setReplaceMode(false);
     setTextRuns([]);
+    setInlineEdit(null);
   }, [pageIndex]);
 
   useEffect(() => {
@@ -677,6 +680,7 @@ export function EditPdfTool() {
     if (replaceMode) {
       setReplaceMode(false);
       setTextRuns([]);
+      setInlineEdit(null);
       return;
     }
     if (!pdf.bytes) return;
@@ -746,7 +750,7 @@ export function EditPdfTool() {
     }
   };
 
-  const applyReplacement = (run: TextRun) => {
+  const applyReplacement = (run: TextRun, nextText: string) => {
     snapshot();
     const whiteout: El = {
       id: uid(),
@@ -776,7 +780,7 @@ export function EditPdfTool() {
       ...whiteout,
       id: uid(),
       type: "text",
-      text: run.text,
+      text: nextText,
       x: run.x,
       y: run.y,
       w: run.w + 10,
@@ -792,6 +796,12 @@ export function EditPdfTool() {
     setSelectedId(replacement.id);
     setReplaceMode(false);
     setTextRuns([]);
+    setInlineEdit(null);
+    setReplaceNotice(
+      nextText.length > run.text.length * 1.20
+        ? "The replacement is longer than the original line and may overlap neighbouring text. Use a wider box or shorten it."
+        : "",
+    );
     setActiveTool("select");
     job.reset();
   };
@@ -1516,7 +1526,7 @@ export function EditPdfTool() {
           </div>
           {replaceMode && (
             <div className="mb-2 rounded-lg border border-clay/25 bg-clay/10 px-3 py-2 text-[11px] leading-relaxed text-clay-ink">
-              <strong className="font-semibold">Cover &amp; replace.</strong> Pick a highlighted line. Paperly places a background box over it and writes editable text on top. This is not in-place text editing, and the original text remains underneath — use <a href="/redact-pdf" className="font-semibold underline">Redact PDF</a> when content must be destroyed.
+              <strong className="font-semibold">Edit text inline.</strong> Pick a highlighted line, type the replacement and press Enter. Paperly covers the original line and writes editable text on top. This is not true in-place editing, and the original text remains underneath — use <a href="/redact-pdf" className="font-semibold underline">Redact PDF</a> when content must be destroyed.
             </div>
           )}
           <div className="rounded-xl border border-line bg-bone-deep/50 p-3 sm:p-5">
@@ -1678,7 +1688,7 @@ export function EditPdfTool() {
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           event.stopPropagation();
-                          applyReplacement(run);
+                          setInlineEdit({ run, value: run.text });
                         }}
                         title={`Replace: ${run.text}`}
                         aria-label={`Replace text: ${run.text.slice(0, 60)}`}
@@ -1686,6 +1696,38 @@ export function EditPdfTool() {
                         style={{ left: run.x * scale, top: run.y * scale, width: run.w * scale, height: run.h * scale }}
                       />
                     ))}
+                  {inlineEdit && (
+                    <div
+                      className="absolute z-20 flex items-center gap-1"
+                      style={{
+                        left: inlineEdit.run.x * scale,
+                        top: inlineEdit.run.y * scale,
+                        width: Math.max(180, inlineEdit.run.w * scale + 90),
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        autoFocus
+                        value={inlineEdit.value}
+                        aria-label="Edit existing text inline"
+                        onChange={(event) => setInlineEdit({ ...inlineEdit, value: event.target.value })}
+                        onKeyDown={(event) => {
+                          event.stopPropagation();
+                          if (event.key === "Enter") applyReplacement(inlineEdit.run, inlineEdit.value);
+                          if (event.key === "Escape") setInlineEdit(null);
+                        }}
+                        className="min-h-11 min-w-0 flex-1 rounded-md border-2 border-clay bg-paper px-2 text-[16px] text-ink shadow-lift outline-none focus:ring-2 focus:ring-lime"
+                        style={{ fontSize: Math.max(14, Math.min(22, inlineEdit.run.fontSize * scale)) }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => applyReplacement(inlineEdit.run, inlineEdit.value)}
+                        className="min-h-11 shrink-0 rounded-md bg-forest px-2.5 text-[11px] font-semibold text-paper"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1741,6 +1783,9 @@ export function EditPdfTool() {
             <Alert tone="info" className="mt-3">
               Cancelled — nothing was downloaded. Your edits are still here.
             </Alert>
+          )}
+          {replaceNotice && (
+            <Alert tone="warning" className="mt-3">{replaceNotice}</Alert>
           )}
           {error && (
             <Alert tone="error" className="mt-3">

@@ -2,7 +2,14 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
-## Phase 3.4 — Trust badge (this cycle)
+## Phase 3.1/3.3/3.5 — Inline edit, OCR UX, OPFS (this cycle)
+
+- 3.1 upgraded to one-step inline text replacement: pick a highlighted text line, type directly over it, Enter applies (Esc cancels), whiteout + replacement export remains searchable. Longer-than-original replacements show a warning.
+- 3.3 added a preflight “already has searchable text” warning and per-page low-confidence chips; first-run size/accuracy copy remains.
+- 3.5 added OPFS working-session persistence: accepted files are stored locally, a restore banner appears on the next visit, Restore remounts the tool with all files, Discard clears them. 7-day expiry, 200 MB LRU cap, private-mode failures degrade silently.
+- Verified: merge session restored with 2 files after reload; inline replacement text present in exported searchable PDF; OCR preflight visible; no console errors.
+
+## Phase 3.4 — Trust badge (previous cycle)
 
 - Added a passive PerformanceObserver (`src/lib/netproof.ts`) that records same-origin and external resource requests; no request is made by the monitor.
 - Every job marks a start boundary; the shared tool shell badge shows total requests since load and “0 file bytes”.
@@ -65,14 +72,14 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `excel-to-pdf` | Excel to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `ppt-to-pdf` | PowerPoint to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `extract-text` | Extract text | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `edit` | Edit PDF | VERIFIED | Fonts, line height, rotation, backgrounds, underline/strike, freehand, marker, notes, cover-and-replace; mobile overflow fixed; output test passed. |
+| `edit` | Edit PDF | VERIFIED | Formatting, freehand, notes; one-step inline cover-and-replace with warning; mobile overflow fixed; output test passed. |
 | `sign` | Sign PDF | VERIFIED | Inline initials editor + persisted initials, 3 self-hosted typed fonts, 4 date formats, remember-on-device default; E2E + manual verified. |
 | `watermark` | Watermark | AUDITED | Existing live watermark preview verified; image mode included. |
 | `redact` | Redact PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `compare` | Compare PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `protect` | Protect PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `unlock` | Unlock PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `ocr` | OCR PDF | IMPROVEMENT IN PROGRESS | Added first-run download size and accuracy expectations; engine remains Tesseract CDN cached after first use. |
+| `ocr` | OCR PDF | IMPLEMENTED | Preflight text-layer warning, per-page low-confidence chips, first-run size/accuracy copy; engine remains Tesseract CDN cached after first use. |
 | `markdown-to-pdf` | Markdown to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `pdf-to-markdown` | PDF to Markdown | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `resize` | Resize PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
@@ -102,8 +109,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 
 ## Next batch
 
-1. Phase 3.1 inline text editing (upgrade cover-and-replace to click-to-edit).
-2. Phase 3.3 OCR preflight/confidence chip polish.
-3. Phase 3.5 OPFS session persistence.
-4. Phase 1.3 custom PDF font packs and Phase 2 editor maturity.
-5. PDF → Excel/PPT fidelity and remaining tools.
+1. Phase 2 editor maturity: floating per-element toolbar, text auto-fit, snapping, multi-select.
+2. Phase 1.3 custom PDF font packs with fontkit embedding.
+3. PDF → Excel/PPT fidelity and remaining tools.
+4. Clear-session control in Help/settings (OPFS clear-all is implemented but not surfaced).

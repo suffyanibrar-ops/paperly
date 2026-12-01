@@ -36,6 +36,7 @@ import {
 import { cn } from "@/utils/cn";
 import { MobileActionBar } from "@/components/MobileActionBar";
 import { NetworkProofBadge } from "@/components/NetworkProofBadge";
+import { SessionRestoreBanner } from "@/components/SessionRestoreBanner";
 import { CATEGORIES, getTool, type Tool } from "@/lib/toolRegistry";
 import { groupLabel, toolGroup } from "@/lib/groups";
 import { useFavorites } from "@/lib/activity";
@@ -178,6 +179,7 @@ export function FileDrop({
   /** Locally generated example so the tool can be tried with zero setup. */
   sample?: SampleSpec;
 }) {
+  const toolId = useToolId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
@@ -199,7 +201,14 @@ export function FileDrop({
     const shown = problems.slice(0, 2).join(" ");
     const extra = problems.length > 2 ? ` ${problems.length - 2} more file${problems.length - 2 === 1 ? "" : "s"} skipped.` : "";
     setError(shown + extra);
-    if (valid.length) onFiles(multiple ? valid : valid.slice(0, 1));
+    if (valid.length) {
+      const accepted = multiple ? valid : valid.slice(0, 1);
+      onFiles(accepted);
+      if (toolId) {
+        // Session bytes stay in this browser's OPFS; failures are non-fatal.
+        void import("@/lib/session").then((module) => module.saveSession(toolId, accepted)).catch(() => undefined);
+      }
+    }
   };
 
   // Paste a file straight from the clipboard (screenshots, copied documents).
@@ -716,6 +725,7 @@ export function ToolWorkspaceShell({
     <ToolIdContext.Provider value={tool.id}>
     <div className="pb-28 pt-5 md:pb-20 md:pt-7">
       <div className="container-page">
+        <SessionRestoreBanner toolId={tool.id} toolName={tool.name} />
         <nav aria-label="Breadcrumb" className="mb-4 hidden items-center gap-1.5 text-[12px] text-muted sm:flex">
           <a href="/tools" className="transition-colors hover:text-forest">
             All tools
