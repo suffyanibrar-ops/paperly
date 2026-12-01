@@ -413,3 +413,28 @@ html {
     transform: none !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Self-hosted handwriting fonts (typed signatures only)
+ * ------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Dancing Script";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/Dancing-Script.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Caveat";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/Caveat.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Great Vibes";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/Great-Vibes.woff2") format("woff2");
+}

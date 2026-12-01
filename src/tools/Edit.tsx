@@ -188,7 +188,7 @@ export function SignatureStudio({
 }) {
   const [tab, setTab] = useState<SignTab>("draw");
   const [name, setName] = useState("");
-  const [style, setStyle] = useState("serif");
+  const [style, setStyle] = useState("dancing");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -243,24 +243,32 @@ export function SignatureStudio({
     last.current = p;
   };
 
-  const renderTyped = (): ImageData | null => {
+  const renderTyped = async (): Promise<ImageData | null> => {
     if (!name.trim()) return null;
+    const family =
+      style === "dancing"
+        ? '"Dancing Script", cursive'
+        : style === "caveat"
+          ? '"Caveat", cursive'
+          : style === "greatvibes"
+            ? '"Great Vibes", cursive'
+            : '"Instrument Serif", Georgia, serif';
+    // The browser only fetches the selected face now; signatures stay local.
+    await document.fonts.load(`116px ${family}`).catch(() => undefined);
     const canvas = document.createElement("canvas");
     canvas.width = 900;
     canvas.height = 260;
     const ctx = canvas.getContext("2d")!;
-    const family =
-      style === "serif" ? '"Instrument Serif", Georgia, serif' : style === "script" ? '"Segoe Script", "Brush Script MT", cursive' : "Georgia, serif";
     ctx.fillStyle = "#13251d";
-    ctx.font = `italic 116px ${family}`;
+    ctx.font = `116px ${family}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(name.trim(), canvas.width / 2, canvas.height / 2, canvas.width - 60);
     return trimTransparent(canvas);
   };
 
-  const useTyped = () => {
-    const image = renderTyped();
+  const applyTypedSignature = async () => {
+    const image = await renderTyped();
     if (image) onUse(image.dataUrl, image.width / image.height, name.trim(), "typed");
   };
 
@@ -339,27 +347,33 @@ export function SignatureStudio({
               <div className="mt-3">
                 <Field label="Signature style">
                   <Select value={style} onChange={(e) => setStyle(e.target.value)}>
+                    <option value="dancing">Dancing Script</option>
+                    <option value="caveat">Caveat</option>
+                    <option value="greatvibes">Great Vibes</option>
                     <option value="serif">Editorial italic</option>
-                    <option value="script">Handwritten script</option>
-                    <option value="classic">Classic serif</option>
                   </Select>
                 </Field>
               </div>
               <div className="mt-3 flex h-[120px] items-center justify-center rounded-xl border border-line bg-bone-deep/25 px-4">
                 <span
-                  className={cn(
-                    "truncate text-ink",
-                    style === "serif" && "font-serif text-[46px] italic",
-                    style === "script" && "text-[40px] italic",
-                    style === "classic" && "text-[38px]",
-                  )}
-                  style={style === "script" ? { fontFamily: '"Segoe Script", "Brush Script MT", cursive' } : style === "classic" ? { fontFamily: "Georgia, serif" } : undefined}
+                  className={cn("truncate text-ink", style === "serif" && "font-serif text-[46px] italic")}
+                  style={{
+                    fontFamily:
+                      style === "dancing"
+                        ? '"Dancing Script", cursive'
+                        : style === "caveat"
+                          ? '"Caveat", cursive'
+                          : style === "greatvibes"
+                            ? '"Great Vibes", cursive'
+                            : '"Instrument Serif", Georgia, serif',
+                    fontSize: style === "greatvibes" ? 44 : 46,
+                  }}
                 >
                   {name || "Your name"}
                 </span>
               </div>
               <div className="mt-3 flex justify-end">
-                <Button onClick={useTyped} disabled={!name.trim()} size="sm">
+                <Button onClick={() => void applyTypedSignature()} disabled={!name.trim()} size="sm">
                   <Check className="h-3.5 w-3.5" /> Use signature
                 </Button>
               </div>
@@ -2212,9 +2226,15 @@ const todayValue = () => {
   return `${now.getFullYear()}-${month}-${day}`;
 };
 
-const formatDateLabel = (value: string): string => {
+type DateFormat = "iso" | "dmy" | "mdy" | "long";
+const formatDateLabel = (value: string, format: DateFormat = "long"): string => {
   const parsed = new Date(`${value}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return value;
+  const day = String(parsed.getDate()).padStart(2, "0");
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  if (format === "iso") return `${parsed.getFullYear()}-${month}-${day}`;
+  if (format === "dmy") return `${day}/${month}/${parsed.getFullYear()}`;
+  if (format === "mdy") return `${month}/${day}/${parsed.getFullYear()}`;
   return parsed.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 };
 
@@ -2222,10 +2242,12 @@ export function SignPdfTool() {
   const initial = useInitialFiles();
   const pdf = usePdfFile(initial);
   const prefs = useToolPreferences("sign", {
-    rememberSignatures: false,
+    rememberSignatures: true,
     lockAfterSigning: false,
     showBlock: false,
     showDate: false,
+    dateFormat: "long" as DateFormat,
+    initials: "",
   });
   const [pageIndex, setPageIndex] = useState(0);
   const [dims, setDims] = useState<{ width: number; height: number }[]>([]);
@@ -2237,6 +2259,8 @@ export function SignPdfTool() {
   const [sessionSignatures, setSessionSignatures] = useState<SavedSignature[]>([]);
   const [savedSignatures, setSavedSignatures] = useState<SavedSignature[]>(() => readSavedSignatures());
   const [signerName, setSignerName] = useState("");
+  const [initialsOpen, setInitialsOpen] = useState(false);
+  const [initialsDraft, setInitialsDraft] = useState("");
   const [reason, setReason] = useState("");
   const [location, setLocation] = useState("");
   const [dateValue, setDateValue] = useState(todayValue);
@@ -2378,6 +2402,15 @@ export function SignPdfTool() {
 
   const addStamp = (image: ImageData, label: string) => {
     applySignature(image.dataUrl, image.width / image.height, label, "drawn");
+    const aspect = image.width / image.height;
+    const width = Math.min(pageW * 0.5, 84 * aspect);
+    const height = width / Math.max(0.2, aspect);
+    const id = uid();
+    setPlacements((current) => [
+      ...current,
+      { id, page: pageIndex, x: (pageW - width) / 2, y: (pageH - height) / 2, w: width, h: height, dataUrl: image.dataUrl, aspect, rotation: 0 },
+    ]);
+    setSelectedId(id);
     setStudioOpen(false);
   };
 
@@ -2395,7 +2428,7 @@ export function SignPdfTool() {
       const fonts = await embedFonts(doc);
       const allPages = doc.getPages();
       const cache = new Map<string, Awaited<ReturnType<typeof doc.embedPng>>>();
-      const dateLabel = prefs.value.showDate || prefs.value.showBlock ? formatDateLabel(dateValue) : "";
+      const dateLabel = prefs.value.showDate || prefs.value.showBlock ? formatDateLabel(dateValue, prefs.value.dateFormat) : "";
       const blockLines: string[] = [];
       if (prefs.value.showBlock) {
         if (signerName.trim()) blockLines.push(safePdfText(signerName.trim()));
@@ -2636,6 +2669,14 @@ export function SignPdfTool() {
               <Field label="Date on the document">
                 <input type="date" value={dateValue} onChange={(e) => setDateValue(e.target.value)} className={inputClass} />
               </Field>
+              <Field label="Date format" hint={`Preview: ${formatDateLabel(dateValue, prefs.value.dateFormat)}`}>
+                <Select value={prefs.value.dateFormat} onChange={(event) => prefs.set("dateFormat", event.target.value as DateFormat)}>
+                  <option value="iso">YYYY-MM-DD</option>
+                  <option value="dmy">DD/MM/YYYY</option>
+                  <option value="mdy">MM/DD/YYYY</option>
+                  <option value="long">DD Month YYYY</option>
+                </Select>
+              </Field>
               <Switch
                 checked={prefs.value.showBlock}
                 onChange={(v) => prefs.set("showBlock", v)}
@@ -2733,8 +2774,8 @@ export function SignPdfTool() {
                   variant="outline"
                   size="sm"
                   className="flex-1"
-                  disabled={!formatDateLabel(dateValue)}
-                  onClick={() => addStamp(textStamp(formatDateLabel(dateValue), { italic: false, size: 96 }), "Date stamp")}
+                  disabled={!formatDateLabel(dateValue, prefs.value.dateFormat)}
+                  onClick={() => addStamp(textStamp(formatDateLabel(dateValue, prefs.value.dateFormat), { italic: false, size: 96 }), "Date stamp")}
                 >
                   <CalendarDays className="h-3.5 w-3.5" /> Date stamp
                 </Button>
@@ -2742,22 +2783,55 @@ export function SignPdfTool() {
                   variant="outline"
                   size="sm"
                   className="flex-1"
-                  disabled={!signerName.trim()}
                   onClick={() => {
-                    const initials = signerName
+                    const derived = signerName
                       .trim()
                       .split(/\s+/)
                       .map((part) => part[0] ?? "")
                       .join("")
                       .slice(0, 3)
                       .toUpperCase();
-                    if (initials) addStamp(textStamp(initials, { italic: true, size: 150 }), "Initials");
+                    const value = (initialsDraft || prefs.value.initials || derived).trim().slice(0, 3).toUpperCase();
+                    if (!value) {
+                      setInitialsOpen(true);
+                      return;
+                    }
+                    prefs.set("initials", value);
+                    addStamp(textStamp(value, { italic: true, size: 150 }), "Initials");
                   }}
-                  title={signerName.trim() ? "Create an initials stamp from your name" : "Type your name first"}
+                  title="Create or reuse an initials stamp"
                 >
                   <UserRound className="h-3.5 w-3.5" /> Initials
                 </Button>
               </div>
+              {initialsOpen && (
+                <div className="mt-2 flex items-end gap-2 rounded-xl border border-line bg-bone-deep/30 p-2.5">
+                  <label className="min-w-0 flex-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink/70">
+                    Your initials
+                    <input
+                      autoFocus
+                      value={initialsDraft}
+                      onChange={(event) => setInitialsDraft(event.target.value.toUpperCase().slice(0, 3))}
+                      maxLength={3}
+                      placeholder="e.g. AM"
+                      className={cn(inputClass, "mt-1 h-10 uppercase")}
+                    />
+                  </label>
+                  <Button
+                    size="sm"
+                    disabled={!initialsDraft.trim()}
+                    onClick={() => {
+                      const value = initialsDraft.trim().slice(0, 3).toUpperCase();
+                      prefs.set("initials", value);
+                      addStamp(textStamp(value, { italic: true, size: 150 }), "Initials");
+                      setInitialsOpen(false);
+                      setInitialsDraft("");
+                    }}
+                  >
+                    Use initials
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
 

@@ -2,7 +2,16 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
-## Phase 1.1–1.2 batch (this cycle)
+## Phase 1.4 — Sign PDF (this cycle)
+
+- Initials no longer dead-end: clicking with no name opens an inline 1–3 character editor; initials persist in local preferences and the button auto-places the stamp.
+- Typed signatures use three self-hosted handwriting fonts (Dancing Script, Caveat, Great Vibes) plus editorial; fonts load only when selected, same-origin.
+- Date formats: YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, DD Month YYYY with live preview; remembered in local preferences.
+- “Remember signatures on this device” now defaults ON; existing max-6 saved signatures and delete controls retained.
+- Verified mobile + desktop, initials and typed signature placement, font request is same-origin, zero external requests, no console errors.
+- Phase 1.3 full PDF font embedding remains outstanding (needs fontkit + font assets); no stub shipped.
+
+## Phase 1.1–1.2 batch (previous cycle)
 
 - Added shared `LivePagePreview`: async PDF.js preview, superseded-render cancellation, ARIA image label, page selector, mobile-collapsible.
 - Wired live previews into Headers & Footers, Bates, Rotate, N-up (sheet composite) and Crop. Watermark and Page Numbers already had previews.
@@ -49,7 +58,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `ppt-to-pdf` | PowerPoint to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `extract-text` | Extract text | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `edit` | Edit PDF | VERIFIED | Fonts, line height, rotation, backgrounds, underline/strike, freehand, marker, notes, cover-and-replace; mobile overflow fixed; output test passed. |
-| `sign` | Sign PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
+| `sign` | Sign PDF | VERIFIED | Inline initials editor + persisted initials, 3 self-hosted typed fonts, 4 date formats, remember-on-device default; E2E + manual verified. |
 | `watermark` | Watermark | AUDITED | Existing live watermark preview verified; image mode included. |
 | `redact` | Redact PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `compare` | Compare PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
@@ -85,7 +94,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 
 ## Next batch
 
-1. PDF → Excel table detection and PDF → PowerPoint reconstruction quality.
-2. Edit PDF: page management and hyperlink annotations.
-3. Compression/recovery edge cases.
+1. Phase 1.3 custom PDF font packs with fontkit embedding.
+2. Phase 2 editor maturity: per-element toolbar, text auto-wrap, snapping, multi-select.
+3. PDF → Excel table detection and PDF → PowerPoint reconstruction quality.
 4. Remaining tools in registry order.
