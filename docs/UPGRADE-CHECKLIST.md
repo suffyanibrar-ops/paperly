@@ -2,6 +2,14 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
+## Phase 2 — Editor maturity (this cycle)
+
+- 2.1 added a reusable floating element toolbar: font size, colour, auto-fit, lock, duplicate, delete, bring-to-front/back.
+- 2.2 text boxes wrap at width, width resizing grows height, auto-fit shrinks text to the box, multi-line paste/Enter remain supported.
+- 2.3 added page/element snapping within 6 px with 1 px guides (Alt disables), Shift+click multi-select, group drag/delete/duplicate, and left/centre/right alignment plus horizontal distribution.
+- Locked elements ignore move/resize; selection count is announced via `aria-live`.
+- Phase 1.3 full PDF font packs remain outstanding: requires adding fontkit and committing ~10 binary font assets; no fake/stub font support shipped.
+
 ## Phase 3.1/3.3/3.5 — Inline edit, OCR UX, OPFS (this cycle)
 
 - 3.1 upgraded to one-step inline text replacement: pick a highlighted text line, type directly over it, Enter applies (Esc cancels), whiteout + replacement export remains searchable. Longer-than-original replacements show a warning.
@@ -72,7 +80,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 | `excel-to-pdf` | Excel to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `ppt-to-pdf` | PowerPoint to PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
 | `extract-text` | Extract text | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
-| `edit` | Edit PDF | VERIFIED | Formatting, freehand, notes; one-step inline cover-and-replace with warning; mobile overflow fixed; output test passed. |
+| `edit` | Edit PDF | VERIFIED | Formatting, freehand, notes, inline replacement, floating toolbar, auto-fit, snapping, shift multi-select and group align/distribute; output tests pass. |
 | `sign` | Sign PDF | VERIFIED | Inline initials editor + persisted initials, 3 self-hosted typed fonts, 4 date formats, remember-on-device default; E2E + manual verified. |
 | `watermark` | Watermark | AUDITED | Existing live watermark preview verified; image mode included. |
 | `redact` | Redact PDF | NOT REVIEWED | Baseline E2E coverage only in this cycle. |
@@ -109,7 +117,7 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 
 ## Next batch
 
-1. Phase 2 editor maturity: floating per-element toolbar, text auto-fit, snapping, multi-select.
-2. Phase 1.3 custom PDF font packs with fontkit embedding.
-3. PDF → Excel/PPT fidelity and remaining tools.
-4. Clear-session control in Help/settings (OPFS clear-all is implemented but not surfaced).
+1. Phase 1.3 custom PDF font packs — needs `@cantoo/fontkit` plus committed font binaries.
+2. PDF → Excel/PPT fidelity and remaining tools.
+3. Clear-session control in Help/settings.
+4. Rubber-band selection refinement if required.

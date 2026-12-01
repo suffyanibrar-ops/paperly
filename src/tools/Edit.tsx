@@ -85,6 +85,7 @@ import {
   inputClass,
 } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
+import { EditorFloatingToolbar } from "@/components/EditorFloatingToolbar";
 import { AdvancedOptions, NumberField, OptionsGrid, SliderField, OptionNote } from "@/components/AdvancedOptions";
 import { cn } from "@/utils/cn";
 
@@ -464,10 +465,21 @@ interface El {
   fill: boolean;
   /** Lines, arrows and outlines. */
   strokeWidth: number;
+  /** Locked elements cannot be moved or resized. */
+  locked?: boolean;
+  /** Shrink text to fit its box height (off by default). */
+  autoFit?: boolean;
 }
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+function fittedFontSize(el: El): number {
+  if (!el.autoFit || !el.text) return el.fontSize;
+  const perLine = Math.max(1, Math.floor(el.w / Math.max(1, el.fontSize * 0.52)));
+  const lines = Math.max(1, Math.ceil(el.text.length / perLine));
+  return Math.max(5, Math.min(el.fontSize, (el.h - 4) / Math.max(0.8, lines * el.lineHeight)));
+}
 
 const PALETTE: { id: ElType | "select"; label: string; icon: typeof Move }[] = [
   { id: "select", label: "Select", icon: Move },
@@ -532,6 +544,8 @@ export function EditPdfTool() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [elements, setElements] = useState<El[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [activeTool, setActiveTool] = useState<ElType | "select">("select");
   const [imageSource, setImageSource] = useState<string | null>(null);
   const [signatureSource, setSignatureSource] = useState<{ dataUrl: string; aspect: number } | null>(null);
@@ -559,6 +573,7 @@ export function EditPdfTool() {
     startX: number;
     startY: number;
     orig: El;
+    group: { id: string; x: number; y: number }[];
   } | null>(null);
   const drawingRef = useRef<{ points: { x: number; y: number }[] } | null>(null);
 
@@ -568,6 +583,15 @@ export function EditPdfTool() {
   const displayWidth = zoom === "fit" ? fitWidth : Math.max(120, (pageW * zoom) / 100);
   const scale = displayWidth / pageW;
   const selected = elements.find((el) => el.id === selectedId) ?? null;
+  const toolbarStyle = selected
+    ? {
+        left: clamp(selected.x * scale, 4, Math.max(4, pageW * scale - 192)),
+        top:
+          selected.y * scale > 80
+            ? selected.y * scale - 64
+            : Math.min(Math.max(4, pageH * scale - 64), (selected.y + selected.h) * scale + 8),
+      }
+    : undefined;
   const pageEls = elements.filter((el) => el.page === pageIndex);
   const result = job.result;
   const canUndo = history.past.length > 0;
@@ -636,6 +660,7 @@ export function EditPdfTool() {
     setHistory({ past: history.past.slice(0, -1), future: [...history.future.slice(-49), elementsRef.current] });
     setElements(previous);
     setSelectedId(null);
+    setSelectedIds([]);
   };
 
   const redo = () => {
@@ -644,6 +669,7 @@ export function EditPdfTool() {
     setHistory({ past: [...history.past.slice(-49), elementsRef.current], future: history.future.slice(0, -1) });
     setElements(next);
     setSelectedId(null);
+    setSelectedIds([]);
   };
 
   const addEl = (partial: Partial<El> & { type: ElType; x: number; y: number }) => {
@@ -668,10 +694,13 @@ export function EditPdfTool() {
       strikethrough: false,
       fill: prefs.value.shapeFill,
       strokeWidth: prefs.value.strokeWidth,
+      locked: false,
+      autoFit: false,
       ...partial,
     };
     setElements((els) => [...els, element]);
     setSelectedId(element.id);
+    setSelectedIds([element.id]);
     setActiveTool("select");
     job.reset();
   };
@@ -794,6 +823,7 @@ export function EditPdfTool() {
     };
     setElements((els) => [...els, whiteout, replacement]);
     setSelectedId(replacement.id);
+    setSelectedIds([replacement.id]);
     setReplaceMode(false);
     setTextRuns([]);
     setInlineEdit(null);
@@ -810,6 +840,7 @@ export function EditPdfTool() {
     if (!surfaceRef.current) return;
     if (activeTool === "select") {
       setSelectedId(null);
+      setSelectedIds([]);
       return;
     }
     const rect = surfaceRef.current.getBoundingClientRect();
@@ -890,13 +921,57 @@ export function EditPdfTool() {
       const rect = node.getBoundingClientRect();
       const dx = ((e.clientX - drag.startX) / rect.width) * pageW;
       const dy = ((e.clientY - drag.startY) / rect.height) * pageH;
+      if (drag.mode === "move") {
+        let nextX = clamp(drag.orig.x + dx, -drag.orig.w * 0.4, pageW - drag.orig.w * 0.6);
+        let nextY = clamp(drag.orig.y + dy, -drag.orig.h * 0.4, pageH - drag.orig.h * 0.6);
+        let guideX: number | undefined;
+        let guideY: number | undefined;
+        if (!e.altKey && drag.group.length === 1) {
+          const threshold = 6 / Math.max(0.01, rect.width / pageW);
+          const others = elementsRef.current.filter((item) => item.id !== drag.id && item.page === pageIndex);
+          const xs = [0, pageW / 2 - drag.orig.w / 2, pageW - drag.orig.w, ...others.flatMap((item) => [item.x, item.x + item.w / 2 - drag.orig.w / 2, item.x + item.w - drag.orig.w])];
+          const ys = [0, pageH / 2 - drag.orig.h / 2, pageH - drag.orig.h, ...others.flatMap((item) => [item.y, item.y + item.h / 2 - drag.orig.h / 2, item.y + item.h - drag.orig.h])];
+          let bestX = threshold;
+          for (const candidate of xs) {
+            const distance = Math.abs(nextX - candidate);
+            if (distance < bestX) {
+              bestX = distance;
+              nextX = candidate;
+              guideX = candidate + drag.orig.w / 2;
+            }
+          }
+          let bestY = threshold;
+          for (const candidate of ys) {
+            const distance = Math.abs(nextY - candidate);
+            if (distance < bestY) {
+              bestY = distance;
+              nextY = candidate;
+              guideY = candidate + drag.orig.h / 2;
+            }
+          }
+        }
+        setGuides({ x: guideX, y: guideY });
+        const groupX = nextX - drag.orig.x;
+        const groupY = nextY - drag.orig.y;
+        setElements((els) =>
+          els.map((el) => {
+            const entry = drag.group.find((item) => item.id === el.id);
+            if (!entry) return el;
+            return { ...el, x: clamp(entry.x + groupX, -el.w * 0.4, pageW - el.w * 0.6), y: clamp(entry.y + groupY, -el.h * 0.4, pageH - el.h * 0.6) };
+          }),
+        );
+        return;
+      }
+      setGuides({});
       setElements((els) =>
         els.map((el) => {
           if (el.id !== drag.id) return el;
-          if (drag.mode === "move") {
-            return { ...el, x: clamp(drag.orig.x + dx, -el.w * 0.4, pageW - el.w * 0.6), y: clamp(drag.orig.y + dy, -el.h * 0.4, pageH - el.h * 0.6) };
-          }
           const width = clamp(drag.orig.w + dx, 24, pageW - el.x);
+          if (el.type === "text") {
+            const charsPerLine = Math.max(1, Math.floor(width / Math.max(1, el.fontSize * 0.52)));
+            const lineCount = Math.max(1, Math.ceil((el.text || "").length / charsPerLine));
+            return { ...el, w: width, h: Math.max(el.fontSize * el.lineHeight + 4, lineCount * el.fontSize * el.lineHeight + 4) };
+          }
           const lockRatio = prefs.value.lockAspect && (el.type === "image" || el.type === "signature");
           const height = lockRatio
             ? clamp((width * drag.orig.h) / Math.max(1, drag.orig.w), 16, pageH - el.y)
@@ -907,6 +982,7 @@ export function EditPdfTool() {
     };
     const onUp = () => {
       dragRef.current = null;
+      setGuides({});
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -914,7 +990,7 @@ export function EditPdfTool() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [pageW, pageH, prefs.value.lockAspect]);
+  }, [pageW, pageH, pageIndex, prefs.value.lockAspect]);
 
   useEffect(() => {
     if (activeTool !== "pen" && activeTool !== "marker") return;
@@ -977,6 +1053,65 @@ export function EditPdfTool() {
     const copy: El = { ...source, id: uid(), x: source.x + 12, y: source.y + 12 };
     setElements((els) => [...els, copy]);
     setSelectedId(copy.id);
+    setSelectedIds([copy.id]);
+    job.reset();
+  };
+
+  const duplicateSelection = () => {
+    const ids = selectedIds.length ? selectedIds : selectedId ? [selectedId] : [];
+    const sources = elementsRef.current.filter((el) => ids.includes(el.id));
+    if (!sources.length) return;
+    snapshot();
+    const copies = sources.map((source) => ({ ...source, id: uid(), x: source.x + 12, y: source.y + 12 }));
+    setElements((els) => [...els, ...copies]);
+    setSelectedId(copies[copies.length - 1].id);
+    setSelectedIds(copies.map((copy) => copy.id));
+    job.reset();
+  };
+
+  const alignSelection = (mode: "left" | "center" | "right") => {
+    const ids = selectedIds.length ? selectedIds : selectedId ? [selectedId] : [];
+    const sources = elements.filter((el) => ids.includes(el.id));
+    if (sources.length < 2) return;
+    snapshot();
+    const minX = Math.min(...sources.map((el) => el.x));
+    const maxX = Math.max(...sources.map((el) => el.x + el.w));
+    setElements((els) =>
+      els.map((el) => {
+        if (!ids.includes(el.id)) return el;
+        const x = mode === "left" ? minX : mode === "center" ? (minX + maxX) / 2 - el.w / 2 : maxX - el.w;
+        return { ...el, x };
+      }),
+    );
+    job.reset();
+  };
+
+  const distributeSelection = () => {
+    const ids = selectedIds.length ? selectedIds : selectedId ? [selectedId] : [];
+    const sources = elements.filter((el) => ids.includes(el.id)).sort((a, b) => a.x - b.x);
+    if (sources.length < 3) return;
+    snapshot();
+    const minX = sources[0].x;
+    const maxX = sources[sources.length - 1].x + sources[sources.length - 1].w;
+    const totalWidth = sources.reduce((sum, el) => sum + el.w, 0);
+    const gap = (maxX - minX - totalWidth) / (sources.length - 1);
+    const positions = new Map<string, number>();
+    let cursor = minX;
+    for (const el of sources) {
+      positions.set(el.id, cursor);
+      cursor += el.w + gap;
+    }
+    setElements((els) => els.map((el) => (positions.has(el.id) ? { ...el, x: positions.get(el.id)! } : el)));
+    job.reset();
+  };
+
+  const removeSelection = () => {
+    const ids = selectedIds.length ? selectedIds : selectedId ? [selectedId] : [];
+    if (!ids.length) return;
+    snapshot();
+    setElements((els) => els.filter((el) => !ids.includes(el.id)));
+    setSelectedId(null);
+    setSelectedIds([]);
     job.reset();
   };
 
@@ -984,6 +1119,7 @@ export function EditPdfTool() {
     snapshot();
     setElements((els) => els.filter((el) => el.id !== id));
     setSelectedId(null);
+    setSelectedIds([]);
     job.reset();
   };
 
@@ -1123,34 +1259,35 @@ export function EditPdfTool() {
             if (el.background) {
               page.drawRectangle({ x: el.x, y, width: el.w, height: el.h, color: hexToRgb(el.background), opacity: 1 });
             }
+            const fontSize = fittedFontSize(el);
             const lines = wrapText(el.text || " ", {
               font,
-              size: el.fontSize,
+              size: fontSize,
               color: el.color,
               maxWidth: Math.max(30, el.w),
             });
-            const lineHeight = Math.max(0.8, el.lineHeight) * el.fontSize;
+            const lineHeight = Math.max(0.8, el.lineHeight) * fontSize;
             lines.forEach((line, lineIndex) => {
-              const lineWidth = font.widthOfTextAtSize(line, el.fontSize);
+              const lineWidth = font.widthOfTextAtSize(line, fontSize);
               const offset = el.align === "center" ? (el.w - lineWidth) / 2 : el.align === "right" ? el.w - lineWidth : 0;
               const x = el.x + Math.max(0, offset);
-              const baseline = pageHeight - el.y - el.fontSize - lineIndex * lineHeight;
+              const baseline = pageHeight - el.y - fontSize - lineIndex * lineHeight;
               page.drawText(line, {
                 x,
                 y: baseline,
-                size: el.fontSize,
+                size: fontSize,
                 font,
                 color: hexToRgb(el.color),
                 opacity: el.opacity,
                 rotate: degrees(el.rotation),
               });
               if (el.underline || el.strikethrough) {
-                const thickness = Math.max(0.5, el.fontSize * 0.055);
+                const thickness = Math.max(0.5, fontSize * 0.055);
                 if (el.underline) {
-                  page.drawLine({ start: { x, y: baseline - el.fontSize * 0.12 }, end: { x: x + lineWidth, y: baseline - el.fontSize * 0.12 }, thickness, color: hexToRgb(el.color), opacity: el.opacity });
+                  page.drawLine({ start: { x, y: baseline - fontSize * 0.12 }, end: { x: x + lineWidth, y: baseline - fontSize * 0.12 }, thickness, color: hexToRgb(el.color), opacity: el.opacity });
                 }
                 if (el.strikethrough) {
-                  page.drawLine({ start: { x, y: baseline + el.fontSize * 0.3 }, end: { x: x + lineWidth, y: baseline + el.fontSize * 0.3 }, thickness, color: hexToRgb(el.color), opacity: el.opacity });
+                  page.drawLine({ start: { x, y: baseline + fontSize * 0.3 }, end: { x: x + lineWidth, y: baseline + fontSize * 0.3 }, thickness, color: hexToRgb(el.color), opacity: el.opacity });
                 }
               }
             });
@@ -1244,11 +1381,31 @@ export function EditPdfTool() {
 
   const startDrag = (e: ReactPointerEvent, el: El, mode: "move" | "resize") => {
     if (activeTool !== "select" && mode === "move") return;
+    if (mode === "move" && e.shiftKey) {
+      e.stopPropagation();
+      e.preventDefault();
+      setSelectedIds((current) => (current.includes(el.id) ? current.filter((id) => id !== el.id) : [...current, el.id]));
+      setSelectedId(el.id);
+      return;
+    }
+    if (el.locked) return;
     e.stopPropagation();
     e.preventDefault();
+    const groupIds = mode === "move" && selectedIds.includes(el.id) && selectedIds.length > 1 ? selectedIds : [el.id];
     setSelectedId(el.id);
+    setSelectedIds(groupIds);
     if (!dragRef.current) snapshot();
-    dragRef.current = { mode, id: el.id, startX: e.clientX, startY: e.clientY, orig: { ...el } };
+    dragRef.current = {
+      mode,
+      id: el.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { ...el },
+      group: groupIds
+        .map((id) => elementsRef.current.find((item) => item.id === id))
+        .filter((item): item is El => Boolean(item))
+        .map((item) => ({ id: item.id, x: item.x, y: item.y })),
+    };
   };
 
   const zoomBy = (delta: number) => {
@@ -1518,6 +1675,7 @@ export function EditPdfTool() {
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-[11.5px] text-muted">{hint}</p>
+            <span className="sr-only" aria-live="polite">{selectedIds.length} element{selectedIds.length === 1 ? "" : "s"} selected</span>
             {activeTool !== "select" && (
               <button type="button" onClick={() => setActiveTool("select")} className="text-[11.5px] font-medium text-forest hover:underline">
                 Cancel
@@ -1557,7 +1715,7 @@ export function EditPdfTool() {
                       className={cn(
                         "absolute",
                         activeTool === "select" ? "cursor-move" : "cursor-crosshair",
-                        selectedId === el.id && "ring-2 ring-clay ring-offset-0",
+                        selectedIds.includes(el.id) && "ring-2 ring-clay ring-offset-0",
                       )}
                       style={{
                         left: el.x * scale,
@@ -1576,7 +1734,7 @@ export function EditPdfTool() {
                           style={{
                             color: el.color,
                             background: el.background ?? undefined,
-                            fontSize: el.fontSize * scale,
+                            fontSize: fittedFontSize(el) * scale,
                             lineHeight: el.lineHeight,
                             fontFamily: FONT_OPTIONS.find((font) => font.value === el.fontFamily)?.css,
                             fontWeight: el.bold ? 700 : 400,
@@ -1668,6 +1826,29 @@ export function EditPdfTool() {
                       )}
                     </div>
                   ))}
+                  {guides.x !== undefined && <span className="pointer-events-none absolute bottom-0 top-0 z-20 w-px bg-clay" style={{ left: guides.x * scale }} aria-hidden />}
+                  {guides.y !== undefined && <span className="pointer-events-none absolute left-0 right-0 z-20 h-px bg-clay" style={{ top: guides.y * scale }} aria-hidden />}
+                  {selected && toolbarStyle && (
+                    <EditorFloatingToolbar
+                      style={toolbarStyle}
+                      count={selectedIds.length || 1}
+                      type={selected.type}
+                      fontSize={selected.fontSize}
+                      color={selected.color}
+                      autoFit={Boolean(selected.autoFit)}
+                      locked={Boolean(selected.locked)}
+                      onFontSize={(fontSize) => updateSelected({ fontSize })}
+                      onColor={(color) => updateSelected({ color })}
+                      onAutoFit={() => updateSelected({ autoFit: !selected.autoFit })}
+                      onLock={() => updateSelected({ locked: !selected.locked })}
+                      onDuplicate={duplicateSelection}
+                      onDelete={removeSelection}
+                      onFront={() => reorder(selected.id, "front")}
+                      onBack={() => reorder(selected.id, "back")}
+                      onAlign={alignSelection}
+                      onDistribute={distributeSelection}
+                    />
+                  )}
                   {draftPoints.length > 1 && (
                     <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${pageW} ${pageH}`}>
                       <polyline
@@ -2150,6 +2331,10 @@ export function EditPdfTool() {
                     </Button>
                   </div>
                 )}
+                <div className="grid grid-cols-2 gap-2">
+                  <Switch checked={Boolean(selected.autoFit)} onChange={(autoFit) => updateSelected({ autoFit })} label="Auto-fit text" description="Shrink to fit box height." />
+                  <Switch checked={Boolean(selected.locked)} onChange={(locked) => updateSelected({ locked })} label="Lock position" description="Prevent move and resize." />
+                </div>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => duplicate(selected.id)}>
                     <Copy className="h-3.5 w-3.5" /> Duplicate
@@ -2177,9 +2362,10 @@ export function EditPdfTool() {
                   <li key={el.id}>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(event) => {
                         setActiveTool("select");
                         setSelectedId(el.id);
+                        setSelectedIds((current) => (event.shiftKey ? (current.includes(el.id) ? current.filter((id) => id !== el.id) : [...current, el.id]) : [el.id]));
                       }}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px]",
