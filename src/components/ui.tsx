@@ -35,6 +35,7 @@ import {
 } from "react";
 import { cn } from "@/utils/cn";
 import { MobileActionBar } from "@/components/MobileActionBar";
+import { NetworkProofBadge } from "@/components/NetworkProofBadge";
 import { CATEGORIES, getTool, type Tool } from "@/lib/toolRegistry";
 import { groupLabel, toolGroup } from "@/lib/groups";
 import { useFavorites } from "@/lib/activity";
@@ -771,10 +772,7 @@ export function ToolWorkspaceShell({
             >
               <Star className={cn("h-4 w-4", favorite && "fill-forest")} />
             </button>
-            <div className="hidden items-center gap-2 rounded-full border border-forest/15 bg-lime/25 px-3.5 py-2 text-[11.5px] font-semibold text-forest sm:flex">
-              <ShieldCheck className="h-4 w-4" />
-              Documents stay on-device
-            </div>
+            <NetworkProofBadge />
           </div>
         </div>
 

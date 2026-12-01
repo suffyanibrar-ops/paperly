@@ -2,7 +2,15 @@
 
 Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT REVIEWED** = existing baseline only; do not treat as upgraded. **BLOCKED** = requires a decision or missing capability.
 
-## Phase 1.4 — Sign PDF (this cycle)
+## Phase 3.4 — Trust badge (this cycle)
+
+- Added a passive PerformanceObserver (`src/lib/netproof.ts`) that records same-origin and external resource requests; no request is made by the monitor.
+- Every job marks a start boundary; the shared tool shell badge shows total requests since load and “0 file bytes”.
+- Clicking the badge opens an inspectable list with same-origin assets in neutral style and any external request highlighted red.
+- Panel links to the existing DevTools/airplane-mode verification guide at `/privacy#verify-zero-uploads`.
+- Verified: 28 same-origin requests, 0 external, no console errors; document data is never included.
+
+## Phase 1.4 — Sign PDF (previous cycle)
 
 - Initials no longer dead-end: clicking with no name opens an inline 1–3 character editor; initials persist in local preferences and the button auto-places the stamp.
 - Typed signatures use three self-hosted handwriting fonts (Dancing Script, Caveat, Great Vibes) plus editorial; fonts load only when selected, same-origin.
@@ -94,7 +102,8 @@ Status legend: **VERIFIED** = implemented and output-checked this cycle. **NOT R
 
 ## Next batch
 
-1. Phase 1.3 custom PDF font packs with fontkit embedding.
-2. Phase 2 editor maturity: per-element toolbar, text auto-wrap, snapping, multi-select.
-3. PDF → Excel table detection and PDF → PowerPoint reconstruction quality.
-4. Remaining tools in registry order.
+1. Phase 3.1 inline text editing (upgrade cover-and-replace to click-to-edit).
+2. Phase 3.3 OCR preflight/confidence chip polish.
+3. Phase 3.5 OPFS session persistence.
+4. Phase 1.3 custom PDF font packs and Phase 2 editor maturity.
+5. PDF → Excel/PPT fidelity and remaining tools.

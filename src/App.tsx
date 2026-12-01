@@ -6,6 +6,7 @@ import { getTool } from "@/lib/toolRegistry";
 import type { ToolGroupId } from "@/lib/groups";
 import { toolIdFromPath, toolPath } from "@/lib/slugs";
 import { absoluteUrl } from "@/lib/site";
+import { startNetworkProof } from "@/lib/netproof";
 
 /**
  * Route-level code splitting: the marketing shell (header, footer, styles,
@@ -136,6 +137,11 @@ export default function App() {
   }, [path, toolId, canonicalRoute]);
 
   useEffect(() => installLinkInterceptor(), []);
+
+  useEffect(() => {
+    startNetworkProof();
+  }, []);
+
 
   // On a project-site deployment (GitHub Pages /paperly/) prefix same-origin
   // anchors that the prerenderer could not rewrite (React-rendered links).

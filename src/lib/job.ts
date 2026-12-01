@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { friendlyProcessingError } from "@/lib/security";
+import { markJobStart } from "@/lib/netproof";
 
 /* ------------------------------------------------------------------ *
  * Job engine
@@ -133,6 +134,7 @@ export function useJob<T>(): JobController<T> {
       const seq = ++runSeq.current;
       lastTask.current = task;
       if (!mounted.current) return null;
+      markJobStart();
 
       const startedAt = Date.now();
       setState({
