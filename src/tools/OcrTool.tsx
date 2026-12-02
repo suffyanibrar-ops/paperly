@@ -19,18 +19,18 @@ import { useInitialFiles, usePdfFile } from "@/lib/usePdf";
 import { copyText } from "@/lib/router";
 import { usePrimaryShortcut } from "@/lib/hotkeys";
 import { useToolPreferences } from "@/lib/prefs";
+import { createOcrWorker } from "@/lib/ocrEngine";
 import { Alert, Badge, Button, Field, Progress, Segmented, Select, Switch, inputClass } from "@/components/ui";
 import { AdvancedOptions, OptionsGrid, OptionNote, SliderField } from "@/components/AdvancedOptions";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
 import { cn } from "@/utils/cn";
 
 /* ------------------------------------------------------------------ *
- * Tesseract is loaded from a CDN worker/core, pinned to exact versions.
- * Language data is downloaded once by the browser and cached by it.
+ * The Tesseract engine (worker script + WASM core) is self-hosted from
+ * /tesseract/ on this origin; see src/lib/ocrEngine.ts and
+ * scripts/copy-ocr.cjs. English language data is vendored too. Other
+ * languages download their traineddata once from the pinned CDN host.
  * ------------------------------------------------------------------ */
-const TESSERACT_VERSION = "6.0.1";
-const CORE_VERSION = "6.1.2";
-const LANG_PATH = "https://tessdata.projectnaptha.com/4.0.0";
 
 const LANGUAGES = [
   { code: "eng", name: "English" },
@@ -295,6 +295,7 @@ export function OcrTool() {
     const startedAt = Date.now();
 
     let worker: Awaited<ReturnType<typeof import("tesseract.js")["createWorker"]>> | null = null;
+    let doc: Awaited<ReturnType<typeof openPdfJs>> | null = null;
     try {
       const pages = uniqueInOrder(parseRanges(range, pdf.pageCount));
       if (!pages.length) throw new Error("Choose at least one page to OCR.");
@@ -314,13 +315,10 @@ export function OcrTool() {
       }
       if (cancelRef.current) throw new Error("cancelled");
 
-      setPhase("Downloading the OCR engine (first run only)…");
+      setPhase("Preparing the OCR engine…");
       setProgress(4);
       const { createWorker } = await import("tesseract.js");
-      worker = await createWorker(language, 1, {
-        workerPath: `https://cdn.jsdelivr.net/npm/tesseract.js@${TESSERACT_VERSION}/dist/worker.min.js`,
-        corePath: `https://cdn.jsdelivr.net/npm/tesseract.js-core@${CORE_VERSION}`,
-        langPath: LANG_PATH,
+      worker = await createOcrWorker(createWorker, language, {
         logger: (message) => {
           if (!aliveRef.current || cancelRef.current) return;
           if (message.status === "recognizing text") {
@@ -338,7 +336,7 @@ export function OcrTool() {
       });
       workerRef.current = worker;
 
-      const doc = await openPdfJs(pdf.bytes);
+      doc = await openPdfJs(pdf.bytes);
       const output = await PDFDocument.create();
       const fonts = await embedFonts(output);
       const source = await openPdfLib(pdf.bytes);
@@ -447,7 +445,6 @@ export function OcrTool() {
         const donePages = index + 1;
         setEtaMs(donePages >= pages.length ? 0 : Math.round((elapsed / donePages) * (pages.length - donePages)));
       }
-      await doc.destroy();
 
       if (cancelRef.current) throw new Error("cancelled");
       const allText = ocrPages.map((page) => `— Page ${page.page} —\n${page.text}`).join("\n\n");
@@ -494,7 +491,7 @@ export function OcrTool() {
         const message = (err as Error).message || "OCR failed.";
         setError(
           /fetch|network|load|worker/i.test(message)
-            ? "The OCR engine couldn’t be downloaded. Check your internet connection and try again — language data is fetched once, then cached."
+            ? "The OCR engine couldn’t be loaded. Check your internet connection and try again — it is cached after the first run."
             : message,
         );
       }
@@ -508,6 +505,9 @@ export function OcrTool() {
           /* already gone */
         }
       }
+      // Any of the seven cancellation checkpoints or a failed page render
+      // must not leak the open PDF.js document and its worker thread.
+      await doc?.destroy().catch(() => undefined);
       setBusy(false);
       setPhase("");
     }
@@ -545,9 +545,9 @@ export function OcrTool() {
             <p className="mt-1 text-[11.5px] leading-relaxed text-forest/90">
               Pages are rendered at your chosen resolution and read with Tesseract running in this tab. The resulting searchable PDF overlays an
               invisible text layer on the page image — nothing is uploaded.
-              On first use, the OCR engine and language data download once from a public CDN — typically 10–15 MB per language — then stay cached
-              for offline use. Accuracy depends on scan quality: straight, well-lit pages work best; photos and rotated pages may need the
-              preprocessing options below.
+              The OCR engine and English language data are served from this site itself (about 14 MB, downloaded once, then cached for offline
+              use). Other languages fetch their language data once from a pinned public CDN. Accuracy depends on scan quality: straight, well-lit
+              pages work best; photos and rotated pages may need the preprocessing options below.
             </p>
           </div>
 
@@ -681,7 +681,7 @@ export function OcrTool() {
               </Button>
             )}
             <span className="text-[11.5px] text-muted">
-              {pdf.pageCount} page{pdf.pageCount === 1 ? "" : "s"} · runs locally after a one-time engine download
+              {pdf.pageCount} page{pdf.pageCount === 1 ? "" : "s"} · runs locally · engine served from this site
             </span>
           </div>
           {busy && (
