@@ -1,6 +1,8 @@
 import { Component, Suspense, lazy, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { Header, Footer, BackToTop } from "@/components/Chrome";
 import { installLinkInterceptor, useRoute } from "@/lib/router";
+import "@/lib/adminStore"; // applies admin tool overrides to the registry at startup
+import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { Alert, Spinner } from "@/components/ui";
 import { getTool } from "@/lib/toolRegistry";
 import type { ToolGroupId } from "@/lib/groups";
@@ -28,6 +30,7 @@ const ActivityPage = lazy(() => import("@/pages/More").then((module) => ({ defau
 const ContactPage = lazy(() => import("@/pages/More").then((module) => ({ default: module.ContactPage })));
 const GuidesPage = lazy(() => import("@/pages/More").then((module) => ({ default: module.GuidesPage })));
 const SitemapPage = lazy(() => import("@/pages/More").then((module) => ({ default: module.SitemapPage })));
+const AdminPage = lazy(() => import("@/pages/Admin").then((module) => ({ default: module.default })));
 
 function PageLoading() {
   return (
@@ -104,6 +107,7 @@ export default function App() {
       "/about": "About Paperly",
       "/contact": "Contact Paperly",
       "/sitemap": "Sitemap — Paperly",
+      "/admin": "Platform admin — Paperly",
       "/vs-ilovepdf": "Paperly vs iLovePDF — honest comparison",
     };
     let title: string;
@@ -178,6 +182,7 @@ export default function App() {
   else if (path === "/about") page = <AboutPage />;
   else if (path === "/contact") page = <ContactPage />;
   else if (path === "/sitemap") page = <SitemapPage />;
+  else if (path === "/admin") page = <AdminPage />;
   else if (path === "/vs-ilovepdf") page = <VersusPage />;
   else page = <NotFoundPage />;
 
@@ -190,6 +195,7 @@ export default function App() {
         Skip to content
       </a>
       <Header />
+      {path !== "/admin" && <AnnouncementBanner />}
       <main id="main-content" className="flex-1">
         <ToolErrorBoundary>
           <Suspense fallback={<PageLoading />}>{page}</Suspense>

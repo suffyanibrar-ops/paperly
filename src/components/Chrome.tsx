@@ -283,6 +283,7 @@ export function Footer() {
                 { label: "Contact", href: "/contact" },
                 { label: "Privacy", href: "/privacy" },
                 { label: "Terms", href: "/terms" },
+                { label: "Admin", href: "/admin" },
               ].map((link) => (
                 <li key={link.label}>
                   <a href={link.href} className="text-[12.5px] text-paper/75 transition-colors hover:text-lime">
