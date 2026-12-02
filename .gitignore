@@ -9,6 +9,7 @@ tests/e2e-output/
 
 # Local tooling
 .npm-cache/
+.ocr-cache/
 tests/results/
 .playwright/
 
