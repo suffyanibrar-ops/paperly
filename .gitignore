@@ -28,3 +28,7 @@ tests/fixtures/*.zip
 
 # Generated preview build (never commit)
 dist-preview/
+
+# Generated at build time by scripts/gen-brand-assets.cjs — never commit
+public/og-image.png
+public/icons/apple-touch-icon.png
