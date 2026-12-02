@@ -1,11 +1,5 @@
-import {
-  PDFDocument,
-  dataUrlToBytes,
-  embedFonts,
-  openPdfJs,
-  renderPdfPage,
-  safePdfText,
-} from "@/lib/pdf";
+import { PDFDocument, dataUrlToBytes, embedFonts, openPdfJs, renderPdfPage, safePdfText } from "@/lib/pdf";
+import { createOcrWorker } from "@/lib/ocrEngine";
 
 /**
  * Batch OCR helper.
@@ -13,12 +7,9 @@ import {
  * A deliberately small, deterministic version of the interactive OCR tool:
  * every page is rendered locally, recognised by Tesseract in a Web Worker and
  * rebuilt as a searchable PDF (page image + invisible text layer). No page is
- * ever uploaded. The Tesseract engine and language data are the same pinned
- * CDN assets the single-file tool uses, cached by the service worker.
+ * ever uploaded. The engine and English language data are self-hosted from
+ * this origin (see src/lib/ocrEngine.ts); other languages use the pinned CDN.
  */
-const TESSERACT_VERSION = "6.0.1";
-const CORE_VERSION = "6.1.2";
-const LANG_PATH = "https://tessdata.projectnaptha.com/4.0.0";
 const MAX_BATCH_OCR_PAGES = 50;
 
 interface OcrWord {
@@ -57,11 +48,7 @@ export async function ocrPdfToSearchable(
   const total = doc.numPages;
   onProgress(2, "Starting the local OCR engine…");
   const { createWorker } = await import("tesseract.js");
-  const worker = await createWorker("eng", 1, {
-    workerPath: `https://cdn.jsdelivr.net/npm/tesseract.js@${TESSERACT_VERSION}/dist/worker.min.js`,
-    corePath: `https://cdn.jsdelivr.net/npm/tesseract.js-core@${CORE_VERSION}`,
-    langPath: LANG_PATH,
-  });
+  const worker = await createOcrWorker(createWorker, "eng");
   try {
     const output = await PDFDocument.create();
     const fonts = await embedFonts(output);

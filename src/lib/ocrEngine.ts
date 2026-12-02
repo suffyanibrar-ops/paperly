@@ -3,7 +3,7 @@
  *
  * The Tesseract worker script and WebAssembly core are self-hosted from
  * /tesseract/ (see scripts/copy-ocr.cjs), so the engine download — and the
- * English language data assembled at /tesseract/tessdata/ — never leaves this
+ * English language data committed at /tesseract/tessdata/ — never leaves this
  * origin. Non-English language data still comes from the pinned CDN hosts and
  * is disclosed in the privacy page and the OCR tool UI.
  */

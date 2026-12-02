@@ -28,9 +28,10 @@
     Cross-Origin-Opener-Policy = "same-origin"
     Cross-Origin-Resource-Policy = "same-origin"
     # NOTE: 'unsafe-inline' covers the inline style attributes generated from user-selected
-    # options; every script is same-origin (self-hosted bundles, blob workers) plus the pinned
-    # OCR CDN. Fonts are self-hosted, so no font CDN origins are allowed.
-    Content-Security-Policy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://tessdata.projectnaptha.com https://api.lemonsqueezy.com; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
+    # options; every script and worker is same-origin (self-hosted bundles, blob workers,
+    # the self-hosted OCR engine). Non-English OCR language data is fetched inside the
+    # OCR worker, which does not inherit this page CSP. Fonts are self-hosted.
+    Content-Security-Policy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: data: https://api.lemonsqueezy.com; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
 
 [[headers]]
   for = "/index.html"
@@ -57,7 +58,18 @@
 [[headers]]
   for = "/fonts/*"
   [headers.values]
-    Cache-Control = "public, max-age=31536000, immutable"
+    # Font filenames are NOT content-hashed, so a year-long immutable window
+    # would pin old files after an update. Seven days + revalidation is safe;
+    # the service worker additionally fingerprints them per release.
+    Cache-Control = "public, max-age=604800, must-revalidate"
+
+[[headers]]
+  for = "/tesseract/*"
+  [headers.values]
+    # The self-hosted OCR engine is pinned by the build (copied from the
+    # locked dependency versions), so it may be cached aggressively; the
+    # service worker also fingerprints it per release.
+    Cache-Control = "public, max-age=604800, must-revalidate"
 
 # The generated service worker must never be served from cache: browsers check it
 # for byte differences on every update cycle. The precached assets it points at
