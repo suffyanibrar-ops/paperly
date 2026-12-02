@@ -16,8 +16,8 @@
  *   - fetch     → navigations: network-first with the cached shell as offline
  *                 fallback (per-route prerendered HTML is cached at runtime,
  *                 never precached). Same-origin static assets: cache-first with
- *                 a network fill. OCR CDN requests (pinned tesseract.js core and
- *                 language data): stale-while-revalidate.
+ *                 a network fill. Non-English OCR language data (pinned CDN):
+ *                 stale-while-revalidate.
  *
  * No runtime dependencies and no Workbox — this file is the build step.
  */
@@ -30,7 +30,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
 
 const CACHE_PREFIX = "paperly-precache";
-const RUNTIME_CACHE = "paperly-runtime-v1";
+// Versioned per build fingerprint: a deploy starts a clean runtime cache, so
+// offline navigations fall back to the *current* precached routes instead of
+// stale HTML from a previous release.
+const RUNTIME_CACHE_NAME = "paperly-runtime";
 
 /** Files that must exist in every build; missing entries are reported, not fatal. */
 const SHELL_FILES = [
@@ -40,9 +43,10 @@ const SHELL_FILES = [
   "/robots.txt",
   "/sitemap.xml",
   "/theme-init.js",
-  "/og-image.svg",
+  "/og-image.png",
   "/icons/icon.svg",
   "/icons/icon-maskable.svg",
+  "/icons/apple-touch-icon.png",
 ];
 
 /** Directories whose contents are all precached, filtered by extension. */
@@ -118,7 +122,7 @@ function buildPrecacheList() {
   return { entries, fingerprint };
 }
 
-function serviceWorkerSource(precacheUrls, cacheName) {
+function serviceWorkerSource(precacheUrls, cacheName, runtimeCacheName) {
   const precache = JSON.stringify(precacheUrls, null, 2);
 
   return `/* Paperly PDF — generated offline service worker. Do not edit by hand.
@@ -129,12 +133,27 @@ function serviceWorkerSource(precacheUrls, cacheName) {
 
 const PRECACHE_URLS = ${precache};
 const PRECACHE_CACHE = ${JSON.stringify(cacheName)};
-const RUNTIME_CACHE = ${JSON.stringify(RUNTIME_CACHE)};
+const RUNTIME_CACHE = ${JSON.stringify(runtimeCacheName)};
+const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const APP_SHELL = ${JSON.stringify(`${BASE}index.html`)};
-const KEEP_CACHES = new Set([PRECACHE_CACHE, RUNTIME_CACHE]);
+/** The previous release's precache is kept (and still served) so a tab opened
+ * before a deploy can lazily load its old hashed chunks instead of hitting a
+ * 404 after being claimed by this newer service worker. */
+const KEEP_GENERATIONS = 2;
+// Pinned third-party hosts the OCR feature fetches non-English language data from.
+const OCR_ORIGINS = new Set(["tessdata.projectnaptha.com"]);
+/** Per-request cap so one hung asset can never stall the install forever. */
+const PRECACHE_TIMEOUT_MS = 30000;
 
-// Pinned third-party hosts the OCR feature fetches its engine and language data from.
-const OCR_ORIGINS = new Set(["cdn.jsdelivr.net", "tessdata.projectnaptha.com"]);
+function fetchWithTimeout(url) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout " + url)), PRECACHE_TIMEOUT_MS);
+    fetch(new Request(url, { cache: "reload" })).then(
+      (response) => { clearTimeout(timer); resolve(response); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -142,7 +161,7 @@ self.addEventListener("install", (event) => {
     const results = await Promise.allSettled(
       PRECACHE_URLS.map(async (url) => {
         // Bypass the HTTP cache so a release never precaches stale bytes.
-        const response = await fetch(new Request(url, { cache: "reload" }));
+        const response = await fetchWithTimeout(url);
         if (!response || !response.ok) throw new Error(String(response && response.status) + " " + url);
         await cache.put(url, response);
       })
@@ -159,14 +178,29 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(
-      keys
-        .filter((key) => key.startsWith("paperly-") && !KEEP_CACHES.has(key))
-        .map((key) => caches.delete(key))
-    );
+    const precaches = keys
+      .filter((key) => key.startsWith(CACHE_PREFIX) && key !== PRECACHE_CACHE)
+      .sort();
+    // Keep the immediately-previous generation for tabs claimed mid-session;
+    // delete anything older. Non-current runtime caches are always stale.
+    const doomed = new Set([
+      ...precaches.slice(0, Math.max(0, precaches.length - (KEEP_GENERATIONS - 1))),
+      ...keys.filter((key) => key.startsWith(CACHE_PREFIX.replace("precache", "runtime")) && key !== RUNTIME_CACHE),
+    ]);
+    await Promise.all([...doomed].map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
+
+/** Serves requests from an older precache generation (claimed legacy tabs). */
+async function legacyPrecacheMatch(request) {
+  const keys = (await caches.keys()).filter((key) => key.startsWith(CACHE_PREFIX) && key !== PRECACHE_CACHE);
+  for (const key of keys) {
+    const cached = await caches.match(request, { cacheName: key });
+    if (cached) return cached;
+  }
+  return undefined;
+}
 
 async function navigationResponse(request) {
   try {
@@ -208,6 +242,10 @@ async function cacheFirstResponse(request) {
   const cache = await caches.open(PRECACHE_CACHE);
   const cached = await cache.match(request);
   if (cached) return cached;
+  // A tab opened before a deploy references chunks of the previous release;
+  // they are gone from this precache but still live in the older generation.
+  const legacy = await legacyPrecacheMatch(request);
+  if (legacy) return legacy;
   try {
     const response = await fetch(request);
     if (response && response.ok) await cache.put(request, response.clone());
@@ -284,8 +322,9 @@ function main() {
 
   const { entries, fingerprint } = buildPrecacheList();
   const cacheName = `${CACHE_PREFIX}-${fingerprint}`;
+  const runtimeCacheName = `${RUNTIME_CACHE_NAME}-${fingerprint}`;
   const urls = entries.map((entry) => entry.url);
-  const source = serviceWorkerSource(urls, cacheName);
+  const source = serviceWorkerSource(urls, cacheName, runtimeCacheName);
   const target = path.join(dist, "sw.js");
   fs.writeFileSync(target, source, "utf8");
 
