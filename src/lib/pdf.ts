@@ -213,20 +213,42 @@ export async function renderPdfPage(
   return { dataUrl, width: pixelWidth, height: pixelHeight, pageWidth, pageHeight };
 }
 
+/**
+ * Opens a PDF.js document, runs `fn` against it, and guarantees teardown.
+ *
+ * Every "open a document, do some async work, destroy it" site used to be
+ * hand-written, and a dozen of them destroyed the document only on the success
+ * path — leaking the document and its worker thread on the first cancel or
+ * corrupt page. Route all one-shot document access through this helper so
+ * teardown can no longer be forgotten.
+ */
+export async function withPdfJs<T>(
+  bytes: ArrayBuffer | Uint8Array,
+  fn: (doc: ManagedPdfDocument) => Promise<T>,
+  options: { maxPages?: number; password?: string } = {},
+): Promise<T> {
+  const doc = await openPdfJs(bytes, options.password, { maxPages: options.maxPages });
+  try {
+    return await fn(doc);
+  } finally {
+    await doc.destroy().catch(() => undefined);
+  }
+}
+
 export async function renderAllPages(
   bytes: ArrayBuffer | Uint8Array,
   opts: { targetWidth?: number; scale?: number; type?: "image/jpeg" | "image/png"; quality?: number } & {
     onProgress?: (done: number, total: number) => void;
   } = {},
 ): Promise<RenderedPage[]> {
-  const doc = await openPdfJs(bytes);
-  const out: RenderedPage[] = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    out.push(await renderPdfPage(doc, i, opts));
-    opts.onProgress?.(i, doc.numPages);
-  }
-  await doc.destroy();
-  return out;
+  return withPdfJs(bytes, async (doc) => {
+    const out: RenderedPage[] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      out.push(await renderPdfPage(doc, i, opts));
+      opts.onProgress?.(i, doc.numPages);
+    }
+    return out;
+  });
 }
 
 export async function imageToJpegDataUrl(
