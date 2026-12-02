@@ -38,7 +38,16 @@ export function ZeroUploadGuide() {
 
   const runProbe = async () => {
     setProbe({ status: "running", requests: 0, digest: "" });
-    const before = performance.getEntriesByType("resource").length;
+    // Count only requests that START during the probe. Entries that merely
+    // finish inside the window (service-worker precache fetches, fonts that
+    // began loading earlier) must not pollute the result.
+    const startedAt = performance.now();
+    const startedBefore = new Set(
+      performance
+        .getEntriesByType("resource")
+        .filter((entry) => entry.startTime < startedAt)
+        .map((entry) => `${entry.name}|${entry.startTime}`),
+    );
     try {
       const payload = new TextEncoder().encode(`paperly-local-probe:${Date.now()}`);
       const hash = await crypto.subtle.digest("SHA-256", payload);
@@ -48,8 +57,11 @@ export function ZeroUploadGuide() {
         .join("");
       // Give the browser a frame to record any (non-existent) resource entries.
       await new Promise((resolve) => setTimeout(resolve, 250));
-      const after = performance.getEntriesByType("resource").length;
-      setProbe({ status: "done", requests: Math.max(0, after - before), digest });
+      const requests = performance
+        .getEntriesByType("resource")
+        .filter((entry) => entry.startTime >= startedAt && !startedBefore.has(`${entry.name}|${entry.startTime}`))
+        .length;
+      setProbe({ status: "done", requests, digest });
     } catch {
       setProbe({ status: "done", requests: 0, digest: "unavailable" });
     }
