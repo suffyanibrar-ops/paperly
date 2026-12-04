@@ -21,7 +21,7 @@ interface OcrWord {
 interface TesseractData {
   text?: string;
   words?: OcrWord[];
-  blocks?: { paragraphs: { lines: { words: OcrWord[] }[] }[] } | null;
+  blocks?: { paragraphs: { lines: { words: OcrWord[] }[] }[] }[] | null;
 }
 
 function collectWords(data: TesseractData): OcrWord[] {

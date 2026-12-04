@@ -508,6 +508,85 @@ export function findTableRegions(page: PageGeometry, options: RegionOptions = {}
 }
 
 
+/** Parse a number written with US or European formatting, currency symbols or
+ * a percent sign. Returns the original string when it is not clearly numeric,
+ * so ambiguous values ("12,34") are never silently mangled. */
+export function parseLocaleNumber(raw: string): number | null {
+  const text = raw.replace(/[\s\u00a0\u202f]/g, "");
+  if (!text || text.length > 20) return null;
+  // US grouping: 1,234,567.89 — commas are thousand separators.
+  if (/^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) return Number(text.replace(/,/g, ""));
+  // European grouping: 1.234.567,89 — dots are thousand separators.
+  if (/^[-+]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(text)) return Number(text.replace(/\./g, "").replace(",", "."));
+  // Plain decimal.
+  if (/^[-+]?\d+(\.\d+)?$/.test(text) && text.length < 16) return Number(text);
+  return null;
+}
+
+const CURRENCY = /^([-+]?)([$€£¥₹]\s?)([\d.,\u00a0\u202f ]+)$/;
+const CURRENCY_SUFFIX = /^([-+]?)([\d.,\u00a0\u202f ]+)\s?([$€£¥₹])$/;
+const PERCENT = /^([-+]?[\d.,\u00a0\u202f ]+)\s?%$/;
+
+/** Cell value parser: keeps text as text, turns recognisable numbers into
+ * real numeric cells so totals, sorting and charts work in Excel. */
+export function parseNumericCell(raw: string): string | number {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return trimmed;
+  const percent = PERCENT.exec(trimmed);
+  if (percent) {
+    const value = parseLocaleNumber(percent[1]);
+    if (value !== null) return value / 100;
+    return trimmed;
+  }
+  const prefixed = CURRENCY.exec(trimmed);
+  if (prefixed) {
+    const value = parseLocaleNumber(prefixed[3]);
+    if (value !== null) return prefixed[1] === "-" ? -value : value;
+    return trimmed;
+  }
+  const suffixed = CURRENCY_SUFFIX.exec(trimmed);
+  if (suffixed) {
+    const value = parseLocaleNumber(suffixed[2]);
+    if (value !== null) return suffixed[1] === "-" ? -value : value;
+    return trimmed;
+  }
+  const value = parseLocaleNumber(trimmed);
+  return value !== null ? value : trimmed;
+}
+
+
+/** Convert a string grid into typed cells for spreadsheet output: when every
+ * non-empty cell of a column parses as a number, that column becomes numeric
+ * so Excel can sort, sum and chart it. Mixed columns stay text; currency and
+ * percent values keep their original formatting (typing "12%" to 0.06 without
+ * a percent format would silently change what the user sees). With
+ * `skipHeaderRow`, the first row is a header and never blocks numeric typing. */
+export function typeTableColumns(rows: string[][], options: { skipHeaderRow?: boolean } = {}): (string | number)[][] {
+  if (!rows.length) return [];
+  const columnCount = Math.max(...rows.map((row) => row.length));
+  const numeric = Array.from({ length: columnCount }, () => true);
+  const anyValue = Array.from({ length: columnCount }, () => false);
+  const evidence = options.skipHeaderRow ? rows.slice(1) : rows;
+  for (const row of evidence) {
+    for (let column = 0; column < columnCount; column++) {
+      const cell = (row[column] ?? "").trim();
+      if (!cell) continue;
+      anyValue[column] = true;
+      if (parseLocaleNumber(cell) === null) numeric[column] = false;
+    }
+  }
+  return rows.map((row) =>
+    row.map((cellRaw, column) => {
+      const cell = (cellRaw ?? "").trim();
+      if (numeric[column] && anyValue[column] && cell) {
+        const value = parseLocaleNumber(cell);
+        if (value !== null) return value;
+      }
+      return cell;
+    }),
+  );
+}
+
 /* ================================================================== *
  * Page analysis
  * ================================================================== */
