@@ -17,11 +17,23 @@ export interface NetworkProofSnapshot {
 }
 
 const MAX_REQUESTS = 200;
+/** Browsers cap the resource-timing buffer (Chrome: 250 entries); once full,
+ * new entries are silently dropped and the proof undercounts. Raise the cap
+ * at startup so a long session keeps observing every request. */
+const BUFFER_SIZE = 1000;
 const records: NetworkRequest[] = [];
 const seen = new Set<string>();
 const listeners = new Set<() => void>();
 let observer: PerformanceObserver | null = null;
 let jobStart = 0;
+/**
+ * Counters are authoritative; `records` is a bounded display buffer. A job
+ * that triggers more than MAX_REQUESTS requests must still report correct
+ * totals instead of silently showing the cap.
+ */
+let totalCount = 0;
+let sinceJobCount = 0;
+let externalSinceJobCount = 0;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -40,13 +52,24 @@ function capture(entries: PerformanceEntryList) {
     } catch {
       continue;
     }
+    const sameOrigin = parsed.origin === origin;
+    totalCount += 1;
+    if (entry.startTime >= jobStart) {
+      sinceJobCount += 1;
+      if (!sameOrigin) externalSinceJobCount += 1;
+    }
     records.push({
       url: entry.name,
       origin: parsed.origin,
-      sameOrigin: parsed.origin === origin,
+      sameOrigin,
       startTime: entry.startTime,
     });
-    if (records.length > MAX_REQUESTS) records.splice(0, records.length - MAX_REQUESTS);
+    if (records.length > MAX_REQUESTS) {
+      // Keep `seen` bounded: drop the dedupe keys of evicted records so the
+      // set can never grow without limit over a long session.
+      const evicted = records.splice(0, records.length - MAX_REQUESTS);
+      for (const record of evicted) seen.delete(`${record.url}:${record.startTime}`);
+    }
   }
   notify();
 }
@@ -55,6 +78,9 @@ function capture(entries: PerformanceEntryList) {
 export function startNetworkProof(): void {
   if (observer || typeof PerformanceObserver === "undefined") return;
   try {
+    if (typeof performance.setResourceTimingBufferSize === "function") {
+      performance.setResourceTimingBufferSize(BUFFER_SIZE);
+    }
     observer = new PerformanceObserver((list) => capture(list.getEntries()));
     observer.observe({ type: "resource", buffered: true });
     capture(performance.getEntriesByType("resource"));
@@ -66,15 +92,16 @@ export function startNetworkProof(): void {
 /** Marks the boundary used by "requests since job start". */
 export function markJobStart(): void {
   jobStart = typeof performance === "undefined" ? 0 : performance.now();
+  sinceJobCount = 0;
+  externalSinceJobCount = 0;
   notify();
 }
 
 export function getNetworkProof(): NetworkProofSnapshot {
-  const since = records.filter((entry) => entry.startTime >= jobStart);
   return {
-    total: records.length,
-    sinceJob: since.length,
-    externalSinceJob: since.filter((entry) => !entry.sameOrigin).length,
+    total: totalCount,
+    sinceJob: sinceJobCount,
+    externalSinceJob: externalSinceJobCount,
     requests: records.slice(-30).reverse(),
   };
 }

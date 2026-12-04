@@ -111,10 +111,37 @@ export async function saveSession(toolId: string, files: File[]): Promise<void> 
       const removed = entries.pop();
       if (removed) await removeDir(root, removed.toolId);
     }
-    entries = entries.filter((item) => item.savedAt > Date.now() - MAX_AGE);
+    // Aged-out entries must also be deleted from disk. Dropping them from the
+    // index alone leaves up to 200 MB of orphaned OPFS data per tool that the
+    // LRU cap can no longer see or count.
+    const cutoff = Date.now() - MAX_AGE;
+    const agedOut = entries.filter((item) => item.savedAt <= cutoff);
+    for (const item of agedOut) await removeDir(root, item.toolId);
+    entries = entries.filter((item) => item.savedAt > cutoff);
     writeIndex(entries);
+    await sweepOrphanSessions(root, new Set(entries.map((item) => item.toolId)));
   } catch {
     /* quota, private browsing or unsupported OPFS — degrade silently */
+  }
+}
+
+/**
+ * Deletes tool directories that no longer exist in the index — e.g. the
+ * leftover of a save that failed part-way through a quota error, or data
+ * written before an index reset. Without this sweep, OPFS usage grows without
+ * bound while the index still reports "under budget".
+ */
+async function sweepOrphanSessions(root: FileSystemDirectoryHandle, known: Set<string>): Promise<void> {
+  try {
+    // The async directory iterator is not in the DOM lib types for all TS
+    // versions; browsers that ship OPFS support it.
+    const iterable = root as unknown as { entries(): AsyncIterableIterator<[string, FileSystemHandle]> };
+    for await (const [name, handle] of iterable.entries()) {
+      if (handle.kind !== "directory" || known.has(name)) continue;
+      await removeDir(root, name);
+    }
+  } catch {
+    /* directory iteration unsupported — the LRU + age paths still clean up */
   }
 }
 

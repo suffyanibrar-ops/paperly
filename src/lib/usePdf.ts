@@ -109,18 +109,23 @@ export function usePdfThumbs(
     setThumbs([]);
     (async () => {
       const doc = await openPdfJs(bytes, undefined, { maxPages: MAX_PDF_PAGES });
-      if (!alive) return;
-      const count = Math.min(doc.numPages, max);
-      setTotal(doc.numPages);
-      const results: Thumb[] = [];
-      for (let i = 1; i <= count; i++) {
-        const rendered = await renderPdfPage(doc, i, { targetWidth: width, type: "image/jpeg", quality });
-        if (!alive) break;
-        results.push({ ...rendered, page: i });
-        setThumbs([...results]);
-        setProgress(i);
+      try {
+        // Navigating away mid-load must not leave the document (and its worker)
+        // alive; destroy before the early return.
+        if (!alive) return;
+        const count = Math.min(doc.numPages, max);
+        setTotal(doc.numPages);
+        const results: Thumb[] = [];
+        for (let i = 1; i <= count; i++) {
+          const rendered = await renderPdfPage(doc, i, { targetWidth: width, type: "image/jpeg", quality });
+          if (!alive) break;
+          results.push({ ...rendered, page: i });
+          setThumbs([...results]);
+          setProgress(i);
+        }
+      } finally {
+        await doc.destroy().catch(() => undefined);
       }
-      await doc.destroy();
     })()
       .catch((err) => alive && setError(friendlyProcessingError(err, readablePdfError(err))))
       .finally(() => alive && setLoading(false));
