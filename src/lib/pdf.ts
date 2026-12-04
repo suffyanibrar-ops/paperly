@@ -434,10 +434,36 @@ export function safePdfText(text: string): string {
     .join("");
 }
 
+/** Apply only the typographic substitutions (smart quotes, dashes, arrows);
+ * characters outside WinAnsi are kept, for use with an embedded Unicode font. */
+export function mapTypographicChars(text: string): string {
+  return Array.from(text ?? "")
+    .map((ch) => CHAR_MAP[ch] ?? ch)
+    .join("");
+}
+
+function isEncodableChar(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return ch === "\n" || ch === "\t" || (code >= 32 && code <= 126) || (code >= 160 && code <= 255) || WINANSI_EXTRA.has(ch);
+}
+
+/** True when the text contains characters the standard PDF fonts cannot encode
+ * (CJK, Cyrillic, Arabic, Devanagari …). Such text needs an embedded Unicode
+ * font or it will be silently dropped. */
+export function hasUnencodableChars(text: string): boolean {
+  return Array.from(mapTypographicChars(text ?? "")).some((ch) => !isEncodableChar(ch));
+}
+
+/** How many characters the standard PDF fonts would drop. */
+export function countUnencodableChars(text: string): number {
+  return Array.from(mapTypographicChars(text ?? "")).filter((ch) => !isEncodableChar(ch)).length;
+}
+
 /** Wrap text into lines that fit maxWidth. Handles long words + explicit newlines. */
-export function wrapText(text: string, style: TextStyle): string[] {
+export function wrapText(text: string, style: TextStyle, opts: { keepUnicode?: boolean } = {}): string[] {
   const lines: string[] = [];
-  const paragraphs = safePdfText(text).replace(/\r\n?/g, "\n").split("\n");
+  const prepared = opts.keepUnicode ? mapTypographicChars(text ?? "") : safePdfText(text ?? "");
+  const paragraphs = prepared.replace(/\r\n?/g, "\n").split("\n");
   for (const paragraph of paragraphs) {
     if (!paragraph.trim()) {
       lines.push("");
