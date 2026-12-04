@@ -1,5 +1,6 @@
-import { PDFDocument, dataUrlToBytes, embedFonts, openPdfJs, renderPdfPage, safePdfText } from "@/lib/pdf";
+import { PDFDocument, dataUrlToBytes, embedFonts, hasUnencodableChars, openPdfJs, renderPdfPage, safePdfText } from "@/lib/pdf";
 import { createOcrWorker } from "@/lib/ocrEngine";
+import { resolveUnicodeFont } from "@/lib/fontPacks";
 
 /**
  * Batch OCR helper.
@@ -20,7 +21,7 @@ interface OcrWord {
 interface TesseractData {
   text?: string;
   words?: OcrWord[];
-  blocks?: { paragraphs: { lines: { words: OcrWord[] }[] }[] }[] | null;
+  blocks?: { paragraphs: { lines: { words: OcrWord[] }[] }[] } | null;
 }
 
 function collectWords(data: TesseractData): OcrWord[] {
@@ -39,6 +40,7 @@ function collectWords(data: TesseractData): OcrWord[] {
 export async function ocrPdfToSearchable(
   bytes: ArrayBuffer | Uint8Array,
   onProgress: (percent: number, detail: string) => void,
+  language = "eng",
 ): Promise<Uint8Array> {
   const doc = await openPdfJs(bytes);
   if (doc.numPages > MAX_BATCH_OCR_PAGES) {
@@ -48,10 +50,13 @@ export async function ocrPdfToSearchable(
   const total = doc.numPages;
   onProgress(2, "Starting the local OCR engine…");
   const { createWorker } = await import("tesseract.js");
-  const worker = await createOcrWorker(createWorker, "eng");
+  const worker = await createOcrWorker(createWorker, language);
   try {
     const output = await PDFDocument.create();
     const fonts = await embedFonts(output);
+    // Non-Latin recognition results cannot be encoded by the standard fonts —
+    // without the Unicode fallback the "searchable" layer would be empty.
+    const unicodeFont = await resolveUnicodeFont(output);
     for (let pageNumber = 1; pageNumber <= total; pageNumber++) {
       onProgress(4 + ((pageNumber - 1) / total) * 94, `OCR page ${pageNumber} of ${total}…`);
       const sourcePage = await doc.getPage(pageNumber);
@@ -66,25 +71,29 @@ export async function ocrPdfToSearchable(
       const image = await output.embedJpg(dataUrlToBytes(rendered.dataUrl));
       page.drawImage(image, { x: 0, y: 0, width, height });
       for (const word of collectWords(data)) {
-        const clean = safePdfText(word.text.trim());
+        const raw = word.text.trim();
+        if (!raw) continue;
+        const keepUnicode = Boolean(unicodeFont) && hasUnencodableChars(raw);
+        const clean = keepUnicode ? raw : safePdfText(raw);
         if (!clean) continue;
         const wordW = (word.bbox.x1 - word.bbox.x0) / scale;
         const wordH = (word.bbox.y1 - word.bbox.y0) / scale;
         if (wordH < 2 || wordW < 2) continue;
         const size = Math.max(4, Math.min(28, wordH * 0.92));
+        const layerFont = keepUnicode ? unicodeFont! : fonts.regular;
         let fitted = clean;
-        let measured = fonts.regular.widthOfTextAtSize(fitted, size);
+        let measured = layerFont.widthOfTextAtSize(fitted, size);
         if (measured > wordW && wordW > 0) {
           while (fitted.length > 1 && measured > wordW * 1.12) {
             fitted = fitted.slice(0, -1);
-            measured = fonts.regular.widthOfTextAtSize(fitted, size);
+            measured = layerFont.widthOfTextAtSize(fitted, size);
           }
         }
         page.drawText(fitted, {
           x: word.bbox.x0 / scale,
           y: height - word.bbox.y1 / scale,
           size,
-          font: fonts.regular,
+          font: layerFont,
           opacity: 0,
         });
       }

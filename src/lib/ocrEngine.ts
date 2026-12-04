@@ -39,6 +39,30 @@ export function ocrEnginePaths(language: string): OcrEnginePaths {
  * data all load same-origin. OEM is fixed to 1 (LSTM only), matching the core
  * variants the build ships.
  */
+
+/** Languages offered by the OCR tools. English data is vendored on-origin;
+ * the rest download their traineddata once from the pinned CDN host. */
+export const OCR_LANGUAGES = [
+  { code: "eng", name: "English" },
+  { code: "deu", name: "German" },
+  { code: "fra", name: "French" },
+  { code: "spa", name: "Spanish" },
+  { code: "ita", name: "Italian" },
+  { code: "por", name: "Portuguese" },
+  { code: "nld", name: "Dutch" },
+  { code: "pol", name: "Polish" },
+  { code: "swe", name: "Swedish" },
+  { code: "tur", name: "Turkish" },
+  { code: "rus", name: "Russian" },
+  { code: "ukr", name: "Ukrainian" },
+  { code: "ara", name: "Arabic" },
+  { code: "hin", name: "Hindi" },
+  { code: "chi_sim", name: "Chinese (Simplified)" },
+  { code: "chi_tra", name: "Chinese (Traditional)" },
+  { code: "jpn", name: "Japanese" },
+  { code: "kor", name: "Korean" },
+] as const;
+
 export async function createOcrWorker(
   createWorker: CreateOcrWorker,
   language: string,
