@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/copy-worker.cjs && node scripts/prerender.mjs && node scripts/build-sw.mjs",
+    "build": "node scripts/gen-brand-assets.cjs && vite build && node scripts/copy-worker.cjs && node scripts/copy-ocr.cjs && node scripts/prerender.mjs && node scripts/build-sw.mjs",
     "fixtures": "node scripts/e2e-fixtures.cjs",
     "pretest": "node scripts/e2e-fixtures.cjs",
     "pretest:coverage": "node scripts/e2e-fixtures.cjs",
