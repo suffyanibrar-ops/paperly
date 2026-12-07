@@ -626,7 +626,7 @@ export function BatchTool() {
             >
               {Object.entries(LEVELS).map(([key, value]) => (
                 <option key={key} value={key}>
-                {value.label}
+                  {value.label}
                 </option>
               ))}
             </Select>
