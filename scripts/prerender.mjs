@@ -408,7 +408,7 @@ function toolSchema(tool, route, toolCount) {
 
 /* ------------------------------------------------------------------ *
  * Build
- * ------------------------------------------------------------ */
+ * ------------------------------------------------------------------ */
 async function main() {
   const template = await fs.readFile(path.join(dist, "index.html"), "utf8");
   const registrySource = await fs.readFile(path.join(root, "src/lib/toolRegistry.ts"), "utf8");
