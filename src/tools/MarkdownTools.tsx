@@ -300,7 +300,7 @@ function highlightLine(line: string, language: string): Run[] {
   if (!line) return [{ text: " " }];
   const hashComments = HASH_COMMENT_LANGUAGES.has(language);
   const slashComments = SLASH_COMMENT_LANGUAGES.has(language);
-  const tokenPattern = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\\/\\/[^\n]*|#[^\n]*)|(\b\d[\d._a-fA-F]*\b)|([A-Za-z_$][\w$]*)|([\s\S])/g;
+  const tokenPattern = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\/\/[^\n]*|#[^\n]*)|(\b\d[\d._a-fA-F]*\b)|([A-Za-z_$][\w$]*)|([\s\S])/g;
   const runs: Run[] = [];
   let match: RegExpExecArray | null;
   const push = (text: string, tone?: Run["tone"]) => {
