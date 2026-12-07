@@ -1,0 +1,4 @@
+probe line one: const [headers, ...dataRows] = meaningful;
+probe line two: const exact = new Map(headers.map((h) => [h.trim(), h]));
+probe line three: if (!merged.length || edge - merged[merged.length - 1] > 16) merged.push(edge);
+probe line four: const [a, b] = [m, h];
