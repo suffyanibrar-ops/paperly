@@ -631,7 +631,6 @@ export function DeskewTool() {
             )}
           </div>
           {job.failed && <Alert tone="error">{job.error}</Alert>}
-          {job.status === "cancelled" && <Alert tone="info">Cancelled — nothing was changed.</Alert>}
           {result && (
             <DownloadPanel
               bytes={result.bytes}
