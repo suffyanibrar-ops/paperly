@@ -6,7 +6,7 @@
 import { ArrowUp, ArrowDown, Bold as BoldIcon, BringToFront, ChevronLeft, ChevronRight, Copy, Download, Images, Italic, Maximize2, Redo2, RotateCcw, RotateCw, SendToBack, Slash, Strikethrough, TextSearch, Underline, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { popGraphicsState, pushGraphicsState, rotateRadians, translate } from "@cantoo/pdf-lib";
-import { StandardFonts, baseName, dataUrlToBytes, formatBytes, getPageDimensions, hexToRgb, openPdfJs, openPdfLib, renderPdfPage, rgb, sanitizeName, wrapText } from "@/lib/pdf";
+import { StandardFonts, baseName, countUnencodableChars, dataUrlToBytes, formatBytes, getPageDimensions, hasUnencodableChars, hexToRgb, openPdfJs, openPdfLib, renderPdfPage, rgb, sanitizeName, wrapText } from "@/lib/pdf";
 import { type RenderedPage } from "@/lib/pdf";
 import { useInitialFiles, usePdfFile } from "@/lib/usePdf";
 import { SAMPLE } from "@/lib/sample";
@@ -17,7 +17,7 @@ import { useDownloadShortcut, usePrimaryShortcut } from "@/lib/hotkeys";
 import { downloadOutput } from "@/lib/output";
 import { Alert, Button, ColorInput, Field, FileDrop, FileRow, Progress, Select, Switch, TextArea, inputClass } from "@/components/ui";
 import { DownloadPanel } from "@/components/toolParts";
-import { isCustomFont, resolveEmbeddedFont } from "@/lib/fontPacks";
+import { isCustomFont, resolveEmbeddedFont, resolveUnicodeFont } from "@/lib/fontPacks";
 import { EditorFloatingToolbar } from "@/components/EditorFloatingToolbar";
 import { AdvancedOptions, NumberField, OptionsGrid, SliderField, OptionNote } from "@/components/AdvancedOptions";
 import { cn } from "@/utils/cn";
@@ -882,6 +882,23 @@ export function EditPdfTool() {
         fontCache.set(key, embedded);
         return embedded;
       };
+      // Standard PDF fonts cannot encode CJK, Cyrillic, Arabic, Devanagari…
+      // When a text element needs them, embed the Unicode fallback font (a
+      // one-time download, subset into the output). If it cannot be fetched,
+      // fall back to sanitised text and report what was dropped.
+      let dropped = 0;
+      let unicodeTried = false;
+      let unicodeFont: Awaited<ReturnType<typeof doc.embedFont>> | null = null;
+      const fontForText = async (el: El, text: string) => {
+        if (!hasUnencodableChars(text)) return { font: await fontFor(el), keepUnicode: false };
+        if (!unicodeTried) {
+          unicodeFont = await resolveUnicodeFont(doc);
+          unicodeTried = true;
+        }
+        if (unicodeFont) return { font: unicodeFont, keepUnicode: true };
+        dropped += countUnencodableChars(text);
+        return { font: await fontFor(el), keepUnicode: false };
+      };
       const total = elements.length;
       for (let index = 0; index < total; index++) {
         throwIfCancelled();
@@ -908,17 +925,21 @@ export function EditPdfTool() {
               page.drawImage(embedded, { x: el.x, y: pageHeight - el.y - el.h, width: el.w, height: el.h, opacity: el.opacity });
             }
           } else if (el.type === "text") {
-            const font = await fontFor(el);
+            const { font, keepUnicode } = await fontForText(el, el.text || "");
             if (el.background) {
               page.drawRectangle({ x: el.x, y, width: el.w, height: el.h, color: hexToRgb(el.background), opacity: 1 });
             }
             const fontSize = fittedFontSize(el);
-            const lines = wrapText(el.text || " ", {
-              font,
-              size: fontSize,
-              color: el.color,
-              maxWidth: Math.max(30, el.w),
-            });
+            const lines = wrapText(
+              el.text || " ",
+              {
+                font,
+                size: fontSize,
+                color: el.color,
+                maxWidth: Math.max(30, el.w),
+              },
+              { keepUnicode },
+            );
             const lineHeight = Math.max(0.8, el.lineHeight) * fontSize;
             lines.forEach((line, lineIndex) => {
               const lineWidth = font.widthOfTextAtSize(line, fontSize);
@@ -945,8 +966,12 @@ export function EditPdfTool() {
             });
           } else if (el.type === "note") {
             page.drawRectangle({ x: el.x, y, width: el.w, height: el.h, color: rgb(1, 0.94, 0.55), borderColor: rgb(0.72, 0.58, 0.12), borderWidth: 0.8, opacity: 1 });
-            const font = await fontFor(el);
-            const lines = wrapText(el.text || "Note", { font, size: Math.min(10, el.fontSize), color: el.color, maxWidth: Math.max(30, el.w - 12) });
+            const { font, keepUnicode } = await fontForText(el, el.text || "Note");
+            const lines = wrapText(
+              el.text || "Note",
+              { font, size: Math.min(10, el.fontSize), color: el.color, maxWidth: Math.max(30, el.w - 12) },
+              { keepUnicode },
+            );
             lines.slice(0, Math.max(1, Math.floor((el.h - 8) / 12))).forEach((line, lineIndex) => {
               page.drawText(line, { x: el.x + 6, y: pageHeight - el.y - 14 - lineIndex * 12, size: Math.min(10, el.fontSize), font, color: rgb(0.18, 0.16, 0.08), opacity: 1 });
             });
@@ -1021,6 +1046,7 @@ export function EditPdfTool() {
         pages: doc.getPageCount(),
         edits: elements.length,
         pagesTouched: new Set(elements.map((el) => el.page)).size,
+        droppedCharacters: dropped,
       };
     });
   };
@@ -2161,6 +2187,14 @@ export function EditPdfTool() {
           facts={[
             { label: "Edits", value: String(result.edits) },
             { label: "Edited pages", value: String(result.pagesTouched) },
+            ...(result.droppedCharacters
+              ? [
+                  {
+                    label: "Dropped characters",
+                    value: `${result.droppedCharacters} — non-Latin text needs the Unicode font (offline?)`,
+                  },
+                ]
+              : []),
           ]}
         />
       )}
