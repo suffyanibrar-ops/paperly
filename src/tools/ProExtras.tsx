@@ -1214,3 +1214,467 @@ export function ExtractImagesTool() {
     </div>
   );
 }
+
+/* ================================================================== *
+ * SMART SUMMARY (LOCAL, EXTRACTIVE)
+ * ================================================================== */
+const STOPWORDS = new Set(
+  `a about above after again against all am an and any are aren't as at be because been before being below between both but by can't cannot could couldn't did didn't do does doesn't doing don't down during each few for from further had hadn't has hasn't have haven't having he he'd he'll he's her here here's hers herself him himself his how how's i i'd i'll i'm i've if in into is isn't it it's its itself let's me more most mustn't my myself no nor not of off on once only or other ought our ours ourselves out over own same shan't she she'd she'll she's should shouldn't so some such than that that's the their theirs them themselves then there there's these they they'd they'll they're they've this those through to too under until up very was wasn't we we'd we'll we're we've were weren't what what's when when's where where's which while who who's whom why why's with won't would wouldn't you you'd you'll you're you've your yours yourself yourselves
+  also may might must shall will upon within without however therefore thus whereas among per via etc page pages figure table section document report`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+interface SummarySentence {
+  text: string;
+  page: number;
+  score: number;
+  index: number;
+}
+
+interface SummaryStats {
+  words: number;
+  sentences: number;
+  pages: number;
+  minutes: number;
+}
+
+type SummaryLength = "short" | "medium" | "long";
+type SummaryLayout = "bullets" | "paragraphs";
+type TextExportKind = "md" | "txt";
+
+interface SummaryPrefs extends Record<string, unknown> {
+  length: SummaryLength;
+  layout: SummaryLayout;
+  keywordCount: number;
+}
+
+function splitSentences(text: string): string[] {
+  const normalised = text.replace(/\s+/g, " ");
+  // CJK scripts end sentences with 。！？ and use no spaces between words —
+  // the Latin-only splitter returned "No complete sentences" for them.
+  const hasCJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(normalised);
+  const parts = hasCJK
+    ? normalised.split(/(?<=[。！？!?])\s*/)
+    : normalised.split(/(?<=[.!?])\s+(?=[A-Z0-9"'“‘(])/);
+  return parts
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => {
+      if (!sentence) return false;
+      if (hasCJK) return sentence.length >= 12 && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(sentence);
+      return sentence.split(/\s+/).length >= 5 && /[A-Za-z]/.test(sentence);
+    });
+}
+
+export function SummarizeTool() {
+  const initial = useInitialFiles();
+  const pdf = usePdfFile(initial);
+  const opts = useToolPreferences<SummaryPrefs>("summarize", {
+    length: "medium",
+    layout: "bullets",
+    keywordCount: 12,
+  });
+  const job = useJob<void>();
+  const [range, setRange] = useState("");
+  const [error, setError] = useState("");
+  const [summary, setSummary] = useState<SummarySentence[] | null>(null);
+  const [keywords, setKeywords] = useState<string[]>([]);
+  const [stats, setStats] = useState<SummaryStats | null>(null);
+  const [edited, setEdited] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [pdfResult, setPdfResult] = useState<{ bytes: Uint8Array; name: string; pages: number } | null>(null);
+  const [textExport, setTextExport] = useState<{ bytes: Uint8Array; name: string } | null>(null);
+
+  const ratio = opts.value.length === "short" ? 0.08 : opts.value.length === "medium" ? 0.16 : 0.28;
+
+  const compose = (picked: SummarySentence[], layout: SummaryLayout): string =>
+    layout === "bullets" ? picked.map((sentence) => `• ${sentence.text}`).join("\n\n") : picked.map((sentence) => sentence.text).join("\n\n");
+
+  useEffect(() => {
+    setSummary(null);
+    setKeywords([]);
+    setStats(null);
+    setEdited("");
+    setPdfResult(null);
+    setTextExport(null);
+    setError("");
+    job.reset();
+    // The job is a stable controller; the document is the real dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pdf.bytes]);
+
+  const run = () => {
+    const source = pdf.bytes;
+    const file = pdf.file;
+    if (!source || !file) return;
+    setError("");
+    setSummary(null);
+    setKeywords([]);
+    setEdited("");
+    setPdfResult(null);
+    setTextExport(null);
+    const length = opts.value.length;
+    const layout = opts.value.layout;
+    const keywordCount = opts.value.keywordCount;
+    const ratioValue = length === "short" ? 0.08 : length === "medium" ? 0.16 : 0.28;
+    void job.run(async ({ report, throwIfCancelled }) => {
+      const pages = uniqueInOrder(parseRanges(range, pdf.pageCount));
+      if (pages.length > 150) throw new Error("Summaries are limited to 150 pages per run. Use a page range for longer documents.");
+      report(3, "Reading the text layer…");
+      const extracted = await extractDocument(source, {
+        pages,
+        onProgress: (done, totalCount) => report((done / totalCount) * 55, `Reading page ${done} of ${totalCount}…`),
+      });
+      throwIfCancelled();
+      if (extracted.text.replace(/\s/g, "").length < 200) {
+        throw new Error("Not enough text to summarise. Scanned PDFs need OCR first — try OCR PDF, then come back.");
+      }
+      report(65, "Ranking sentences…");
+
+      const allSentences: { text: string; page: number }[] = [];
+      extracted.pages.forEach((page) => {
+        splitSentences(page.text).forEach((sentence) => allSentences.push({ text: sentence, page: page.page }));
+      });
+      if (!allSentences.length) throw new Error("No complete sentences were found in this document.");
+
+      const frequencies = new Map<string, number>();
+      for (const sentence of allSentences) {
+        for (const raw of sentence.text.toLowerCase().match(/[a-z0-9][a-z0-9'-]*/g) ?? []) {
+          if (raw.length < 3 || STOPWORDS.has(raw)) continue;
+          frequencies.set(raw, (frequencies.get(raw) ?? 0) + 1);
+        }
+      }
+      const maxFrequency = Math.max(1, ...frequencies.values());
+
+      const scored = allSentences.map((sentence, index) => {
+        const words = (sentence.text.toLowerCase().match(/[a-z0-9][a-z0-9'-]*/g) ?? []).filter(
+          (word) => !STOPWORDS.has(word) && word.length > 2,
+        );
+        const unique = new Set(words);
+        let score = 0;
+        unique.forEach((word) => {
+          score += (frequencies.get(word) ?? 0) / maxFrequency;
+        });
+        score = score / Math.sqrt(Math.max(8, words.length));
+        // lead bias: early sentences carry the thesis in most documents
+        if (index < 3) score *= 1.22;
+        else if (index < 8) score *= 1.08;
+        if (/\b(conclusion|summary|result|finding|recommend|objective|purpose|total|important)\b/i.test(sentence.text)) {
+          score *= 1.12;
+        }
+        if (sentence.text.length > 320) score *= 0.9;
+        return { ...sentence, score, index };
+      });
+
+      const target = Math.max(3, Math.min(30, Math.round(scored.length * ratioValue)));
+      const picked: SummarySentence[] = [];
+      const seenPrefixes = new Set<string>();
+      for (const candidate of [...scored].sort((a, b) => b.score - a.score)) {
+        const prefix = candidate.text.toLowerCase().split(/\s+/).slice(0, 7).join(" ");
+        if (seenPrefixes.has(prefix)) continue;
+        seenPrefixes.add(prefix);
+        picked.push(candidate);
+        if (picked.length >= target) break;
+      }
+      picked.sort((a, b) => a.index - b.index);
+
+      const topKeywords = [...frequencies.entries()]
+        .filter(([word]) => word.length > 3)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, keywordCount)
+        .map(([word]) => word);
+
+      const words = extracted.text.split(/\s+/).filter(Boolean).length;
+      throwIfCancelled();
+      setSummary(picked);
+      setKeywords(topKeywords);
+      setStats({
+        words,
+        sentences: allSentences.length,
+        pages: extracted.pages.length,
+        minutes: Math.max(1, Math.round(words / 220)),
+      });
+      setEdited(compose(picked, layout));
+      report(100, "Summary ready");
+    });
+  };
+
+  const summaryText = () =>
+    [
+      `Paperly summary — ${pdf.file?.name ?? "document"}`,
+      `${stats?.pages ?? 0} pages · ${stats?.words.toLocaleString() ?? 0} words · ${summary?.length ?? 0} selected passages · about ${stats?.minutes ?? 0} min read`,
+      `Method: local deterministic extractive summariser (${opts.value.length} length, ${opts.value.layout === "bullets" ? "bullet list" : "paragraphs"})`,
+      "",
+      edited.trim(),
+      "",
+      keywords.length ? `Key terms: ${keywords.join(", ")}` : "",
+      "",
+      "Extractive summary created locally by Paperly. No text was uploaded or sent to an AI service.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const summaryMarkdown = () => {
+    const title = pdf.file ? baseName(pdf.file.name) : "Document";
+    return [
+      `# Summary: ${title}`,
+      "",
+      `**Source:** ${pdf.file?.name ?? "document"} · ${stats?.pages ?? 0} pages · ${stats?.words.toLocaleString() ?? 0} words · about ${stats?.minutes ?? 0} min read`,
+      "",
+      "## Key passages",
+      "",
+      ...edited
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => (line.startsWith("•") ? `- ${line.replace(/^•\s*/, "")}` : line)),
+      "",
+      keywords.length ? `## Key terms\n\n${keywords.map((word) => `\`${word}\``).join(" · ")}` : "",
+      "",
+      "---",
+      `Extractive summary generated locally by Paperly (${opts.value.length} length). Passages are selected from the source document; no text is paraphrased or uploaded.`,
+    ].join("\n");
+  };
+
+  const exportText = (kind: TextExportKind) => {
+    const body = kind === "md" ? summaryMarkdown() : summaryText();
+    const bytes = new TextEncoder().encode(body);
+    const name = `${sanitizeName(baseName(pdf.file?.name ?? "document"))}-summary.${kind}`;
+    downloadBytes(bytes, name, kind === "md" ? "text/markdown" : "text/plain");
+    setTextExport({ bytes, name });
+  };
+
+  const createPdf = async () => {
+    if (!summary || !edited.trim()) return;
+    setError("");
+    try {
+      const title = pdf.file ? baseName(pdf.file.name) : "Document";
+      const rendered = await renderMarkdownToPdf(summaryMarkdown(), {
+        plainText: false,
+        paper: "a4",
+        orientation: "portrait",
+        margin: 56,
+        size: 11,
+        lineHeight: 1.5,
+        family: "Helvetica",
+        pageNumbers: true,
+        accent: "#d9f26c",
+      });
+      setPdfResult({ bytes: rendered.bytes, name: `${sanitizeName(title)}-summary.pdf`, pages: rendered.pages });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const result = summary && stats;
+  usePrimaryShortcut(run, Boolean(pdf.bytes) && !job.busy);
+  useDownloadShortcut(() => {
+    const target = pdfResult ?? textExport;
+    if (target) downloadBytes(target.bytes, target.name, pdfResult ? "application/pdf" : undefined);
+  }, Boolean(pdfResult ?? textExport));
+
+  return (
+    <div className="space-y-5">
+      <SinglePdfInput state={pdf} acceptLabel="A text-based PDF to summarise" />
+      {pdf.bytes && (
+        <>
+          <div className="rounded-xl border border-forest/15 bg-lime/20 p-3.5">
+            <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-forest">
+              <Sparkles className="h-4 w-4" /> A summary without sending your document to an AI company
+            </p>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-forest/90">
+              Paperly ranks the most representative sentences in your document and keeps their exact wording. It is{" "}
+              <strong>extractive</strong>, not generative: it never invents facts, and nothing leaves this tab. For documents where you
+              need paraphrase or translation, use a service you trust with the content.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Summary length">
+              <Segmented
+                value={opts.value.length}
+                onChange={(value) => opts.set("length", value)}
+                size="sm"
+                options={[
+                  { value: "short", label: "Short" },
+                  { value: "medium", label: "Medium" },
+                  { value: "long", label: "Detailed" },
+                ]}
+              />
+            </Field>
+            <Field label="Format">
+              <Segmented
+                value={opts.value.layout}
+                onChange={(value) => opts.set("layout", value)}
+                size="sm"
+                options={[
+                  { value: "bullets", label: "Bullets" },
+                  { value: "paragraphs", label: "Paragraphs" },
+                ]}
+              />
+            </Field>
+            <RangeField
+              value={range}
+              onChange={setRange}
+              total={pdf.pageCount}
+              label="Pages to include"
+              hint="Leave empty for the whole document."
+            />
+          </div>
+          <OptionsGrid>
+            <SliderField
+              label="Key terms"
+              value={opts.value.keywordCount}
+              onChange={(value) => opts.set("keywordCount", value)}
+              min={4}
+              max={24}
+              step={2}
+              format={(value) => `${value}`}
+              hint="How many high-frequency terms to list beside the summary."
+            />
+            <div className="flex items-end">
+              <OptionNote>
+                Passages keep their exact wording and document order, so you can search the source to verify them.
+              </OptionNote>
+            </div>
+          </OptionsGrid>
+
+          {error && <Alert tone="error">{error}</Alert>}
+          {job.failed && <Alert tone="error">{job.error}</Alert>}
+          {job.status === "cancelled" && <Alert tone="info">Cancelled — nothing was downloaded.</Alert>}
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <Button onClick={run} loading={job.busy} disabled={job.busy}>
+              <Sparkles className="h-4 w-4" /> Summarise document
+            </Button>
+            {job.busy && (
+              <Button variant="outline" onClick={job.cancel}>
+                Cancel
+              </Button>
+            )}
+            <span className="text-[11.5px] text-muted">
+              Extractive · deterministic · fully local · {Math.round(ratio * 100)}% of sentences
+            </span>
+          </div>
+          {job.busy && <Progress value={job.percent ?? undefined} label={job.label} detail={describeJobTime(job)} />}
+        </>
+      )}
+
+      {result && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              { label: "Pages read", value: stats.pages },
+              { label: "Words extracted", value: stats.words.toLocaleString() },
+              { label: "Sentences ranked", value: stats.sentences.toLocaleString() },
+              { label: "Reading time", value: `~${stats.minutes} min` },
+            ].map((item) => (
+              <div key={item.label} className="rounded-xl border border-line bg-paper px-3 py-2.5">
+                <p className="text-[18px] font-semibold leading-none text-forest">{item.value}</p>
+                <p className="mt-1 text-[10px] uppercase tracking-[0.07em] text-ink/75">{item.label}</p>
+              </div>
+            ))}
+          </div>
+
+          {keywords.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink/75">
+                {keywords.length} key terms
+              </span>
+              {keywords.map((word) => (
+                <span
+                  key={word}
+                  className="rounded-full border border-line bg-paper px-2 py-0.5 text-[10.5px] font-medium text-ink/70"
+                >
+                  {word}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="summary-text" className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink/75">
+                Your summary · editable
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    setCopied(await copyText(summaryText()));
+                    setTimeout(() => setCopied(false), 1600);
+                  }}
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? "Copied" : "Copy"}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => exportText("md")}>
+                  <FileText className="h-3.5 w-3.5" /> .md
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => exportText("txt")}>
+                  <Download className="h-3.5 w-3.5" /> .txt
+                </Button>
+                <Button size="sm" onClick={() => void createPdf()} loading={job.busy}>
+                  PDF
+                </Button>
+              </div>
+            </div>
+            <textarea
+              id="summary-text"
+              value={edited}
+              onChange={(event) => setEdited(event.target.value)}
+              rows={12}
+              className="w-full rounded-xl border border-line bg-paper px-3.5 py-3 text-[12.5px] leading-relaxed focus:border-forest/40 focus:outline-none focus:ring-2 focus:ring-forest/10"
+            />
+            <p className="mt-1 text-[10.5px] text-muted">
+              {summary.length} of {stats.sentences.toLocaleString()} sentences selected
+              {summary.length ? ` · first from page ${summary[0].page}` : ""} · method: local deterministic extractive summariser.
+              Remove anything that isn’t useful before exporting.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-line bg-bone-deep/30 p-3 text-[11px] leading-relaxed text-muted">
+            <p className="flex items-center gap-1.5 font-semibold text-ink/75">
+              <Quote className="h-3.5 w-3.5 text-forest" /> Where the passages came from
+            </p>
+            <p className="mt-1">
+              {Array.from(new Set(summary.map((sentence) => sentence.page))).join(", ")}. Each passage is copied exactly, in document
+              order, so you can search the source to verify it.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {pdfResult && (
+        <DownloadPanel
+          title="Summary PDF ready"
+          filename={pdfResult.name}
+          size={pdfResult.bytes.byteLength}
+          pages={pdfResult.pages}
+          onDownload={() => downloadBytes(pdfResult.bytes, pdfResult.name)}
+          description="Editable text · source and key terms included · no document content left the browser"
+          bytes={pdfResult.bytes}
+        />
+      )}
+
+      {!pdfResult && textExport && (
+        <DownloadPanel
+          title="Summary text ready"
+          filename={textExport.name}
+          size={textExport.bytes.byteLength}
+          onDownload={() =>
+            downloadBytes(textExport.bytes, textExport.name, textExport.name.endsWith(".md") ? "text/markdown" : "text/plain")
+          }
+          bytes={textExport.bytes}
+          description={`${stats?.words.toLocaleString() ?? 0} words read · ${summary?.length ?? 0} passages · method: local extractive summariser`}
+        />
+      )}
+
+      {!pdf.bytes && (
+        <div className="flex items-start gap-2 rounded-xl border border-dashed border-line bg-bone-deep/25 px-3.5 py-3 text-[11.5px] leading-relaxed text-muted">
+          <ScanText className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Scanned PDFs have no text to summarise. Run OCR PDF first, then use the
+          searchable result here.
+        </div>
+      )}
+    </div>
+  );
+}
