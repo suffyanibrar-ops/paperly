@@ -181,3 +181,4 @@ export default function ToolPage({ toolId }: { toolId: string }) {
     </ToolWorkspaceShell>
   );
 }
+
