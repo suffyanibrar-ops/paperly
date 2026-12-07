@@ -47,3 +47,36 @@ verified locally with all gates green:
 Every push to this branch runs the GitHub Actions CI workflow
 (`.github/workflows/ci.yml`): typecheck, lint, unit tests + coverage,
 production build, build-artifact verification, and the Playwright e2e suite.
+
+## Session hand-off: new tools + sync state (2026-12-05)
+
+### New tools (4) — built, tested, committed on production-hardening
+- `mail-merge` ("Mail merge forms", /mail-merge-pdf-forms): fill one AcroForm
+  PDF per CSV row → ZIP. Engine `src/lib/mailMerge.ts` (RFC-4180 CSV, field
+  matching exact→normalized, strict warnings, flatten), UI `src/tools/MailMerge.tsx`.
+- `trim-margins` (/trim-pdf-margins): content detection → crop-box trim
+  (per page or uniform min-margin), vector-safe, blank pages kept.
+- `deskew` (/deskew-pdf): projection-profile skew estimate (±12°, 0.1° fine),
+  canvas straighten + optional autocrop, 150/200/300 DPI rebuild.
+- `grayscale` (/grayscale-pdf): luma grayscale or B&W threshold rebuild.
+- Shared raster helpers `src/lib/pageRaster.ts` (pure, unit-tested); UI in
+  `src/tools/PageTune.tsx`.
+- Registered in toolRegistry (55 tools now), slugs, groups, ToolPage lazy
+  map; `tests/unit/registry.test.ts` updated; `scripts/prerender.mjs` now
+  derives the tool count dynamically (was hard-coded 51).
+- Tests: `tests/unit/mailMerge.test.ts`, `tests/unit/pageRaster.test.ts`.
+  Full unit suite 374+ tests green; build + prerender green.
+
+### Sync debt to GitHub main (MCP push_files is the only write channel; CLI
+has no credentials; create_pull_request is forbidden)
+- origin/main is topologically 39+ commits behind production-hardening, but
+  tree-wise only these 9 files differ (all modifications; staged copies also
+  under /home/z/my-project/pushstage/):
+  ConvertDocs.tsx, DataExtract.tsx, Edit.tsx, MarkdownTools.tsx,
+  MetadataEdit.tsx, OcrTool.tsx, Pro.tsx, ProExtras.tsx, Watermark.tsx
+  (local production-hardening 45be806..f5cf932 content is authoritative).
+- These 4 new-tool files + 6 modified registration files (toolRegistry.ts,
+  slugs.ts, groups.ts, ToolPage.tsx, registry.test.ts, prerender.mjs) +
+  6 new files also need pushing to main.
+- Reads >25KB persist to disk instead of inline, so push big files in
+  chunks or delegate file-by-file across sessions.

@@ -39,6 +39,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
       "bookmarks",
       "split-bookmarks",
       "workflow",
+      "trim-margins",
     ],
   },
   {
@@ -46,7 +47,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     label: "Edit & Sign",
     blurb: "Add text, signatures, watermarks and form fields.",
     dot: "bg-clay",
-    ids: ["edit", "sign", "watermark", "fill-forms", "create-form", "flatten"],
+    ids: ["edit", "sign", "watermark", "fill-forms", "create-form", "flatten", "mail-merge"],
   },
   {
     id: "convert",
@@ -87,7 +88,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
     label: "Inspect & Repair",
     blurb: "Diagnose, compare, compress and rebuild documents.",
     dot: "bg-amber-600",
-    ids: ["compress", "repair", "compare", "ask-pdf", "inspect-pdf"],
+    ids: ["compress", "repair", "compare", "ask-pdf", "inspect-pdf", "deskew", "grayscale"],
   },
 ] as const;
 
