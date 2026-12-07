@@ -30,9 +30,10 @@ import {
   wrapText,
   type FontPack,
 } from "@/lib/pdf";
-import { detectColumns, extractDocument, linesToParagraphs, type ExtractedPage } from "@/lib/extract";
+import { columnAwareLines, extractDocument, linesToParagraphs, type ExtractedPage } from "@/lib/extract";
 import { buildWordBlocks } from "@/lib/wordLayout";
-import { tableToCsv } from "@/lib/tables";
+import { detectPageTables, parseNumericCell, tableToCsv, type TableDetectionOptions } from "@/lib/tables";
+import { extractDocumentGeometry } from "@/lib/textItems";
 import { useInitialFiles, usePdfFile, usePdfThumbs } from "@/lib/usePdf";
 import { copyText } from "@/lib/router";
 import { assertZipSafe, friendlyProcessingError, validateUpload } from "@/lib/security";
@@ -398,7 +399,7 @@ export function PdfToWordTool() {
               );
             });
           } else {
-            const blocks = buildWordBlocks(page);
+            const blocks = buildWordBlocks({ ...page, lines: columnAwareLines(page) });
             blocks.forEach((block) => {
               const isHeading = opts.value.headingDetection && block.kind === "heading";
               const heading =
@@ -622,11 +623,18 @@ type ColumnSensitivity = "tight" | "balanced" | "loose";
 type ExcelLayout = "per-page" | "single";
 type ExcelOutput = "xlsx" | "csv";
 
-const COLUMN_TOLERANCE: Record<ColumnSensitivity, number> = { tight: 5, balanced: 9, loose: 14 };
 const COLUMN_LABEL: Record<ColumnSensitivity, string> = {
   tight: "Tight — only aligned columns",
   balanced: "Balanced (recommended)",
   loose: "Loose — catch drifting columns",
+};
+
+/** Region + column detection options per sensitivity, mirroring the
+ * Tables → CSV engine so both tools agree on what a table is. */
+const DETECTION: Record<ColumnSensitivity, TableDetectionOptions> = {
+  tight: { tolerance: 5, minSupportRatio: 0.32, minCellGap: 14, validation: { minFillRatio: 0.55 } },
+  balanced: {},
+  loose: { tolerance: 12, minSupportRatio: 0.12, minCellGap: 10 },
 };
 
 interface ExcelResult {
@@ -636,6 +644,8 @@ interface ExcelResult {
   sheets: number;
   output: ExcelOutput;
   pages: number;
+  tables: number;
+  fallbackPages: number;
 }
 
 export function PdfToExcelTool() {
@@ -654,38 +664,6 @@ export function PdfToExcelTool() {
   const job = useJob<ExcelResult>();
   const canRun = Boolean(pdf.bytes && pdf.file) && !job.busy;
 
-  const asNumber = (raw: string): string | number => {
-    const trimmed = raw.trim();
-    if (/^-?\$\s?[\d,]+(\.\d{1,4})?$/.test(trimmed)) {
-      const n = Number(trimmed.replace(/[$\s,]/g, ""));
-      if (Number.isFinite(n)) return n;
-    }
-    if (/^-?\d{1,3}(,\d{3})+(\.\d+)?%?$/.test(trimmed) || /^-?\d+(\.\d+)?%$/.test(trimmed)) {
-      const n = Number(trimmed.replace(/[,%]/g, ""));
-      if (Number.isFinite(n)) return trimmed.endsWith("%") ? n / 100 : n;
-    }
-    if (/^-?\d+(\.\d+)?$/.test(trimmed) && trimmed.length < 12) return Number(trimmed);
-    return trimmed;
-  };
-
-  const pageToRows = (page: ExtractedPage): (string | number)[][] => {
-    if (opts.value.mode === "lines") return page.lines.map((line) => [line.text]);
-    const columns = detectColumns(page.lines, COLUMN_TOLERANCE[opts.value.sensitivity]);
-    if (columns.length < 2) return page.lines.map((line) => [line.text]);
-    return page.lines.map((line) => {
-      const cells: string[] = new Array(columns.length).fill("");
-      for (const item of line.items) {
-        // Belong to the last column that starts at or before this item.
-        let column = 0;
-        columns.forEach((edge, ci) => {
-          if (item.x + 2 >= edge) column = ci;
-        });
-        cells[column] = `${cells[column]} ${item.str}`.trim();
-      }
-      return cells.map(asNumber);
-    });
-  };
-
   const convert = () => {
     if (!pdf.bytes || !pdf.file) return;
     const bytes = pdf.bytes;
@@ -695,20 +673,65 @@ export function PdfToExcelTool() {
       const output = await job.run(async (reporter) => {
         const pages = parsePageQuery(range, total);
         reporter.report(2, "Reading the text layer…", describePageQuery(pages, total));
-        const extracted = await extractDocument(bytes, {
-          pages,
-          onProgress: (done, count) => {
-            reporter.throwIfCancelled();
-            reporter.report(2 + (done / Math.max(1, count)) * 58, `Reading page ${done} of ${count}…`);
-          },
-        });
-        reporter.throwIfCancelled();
-        if (extracted.text.trim().length < 5) {
-          throw new Error("No text layer found. Scanned tables need OCR before they can become a spreadsheet — run OCR PDF first.");
-        }
-        reporter.report(64, "Laying out rows and columns…");
+        const detection = DETECTION[opts.value.sensitivity];
+        let sheets: { page: number; rows: (string | number)[][] }[];
+        let outputPages = 0;
+        let tablesFound = 0;
+        let fallbackPages = 0;
 
-        const sheets = extracted.pages.map((page) => ({ page: page.page, rows: pageToRows(page) }));
+        if (opts.value.mode === "lines") {
+          // One row per text line: the honest mode for logs, receipts and lists.
+          const extracted = await extractDocument(bytes, {
+            pages,
+            onProgress: (done, count) => {
+              reporter.throwIfCancelled();
+              reporter.report(2 + (done / Math.max(1, count)) * 58, `Reading page ${done} of ${count}…`);
+            },
+          });
+          reporter.throwIfCancelled();
+          if (extracted.text.trim().length < 5) {
+            throw new Error("No text layer found. Scanned tables need OCR before they can become a spreadsheet — run OCR PDF first.");
+          }
+          outputPages = extracted.pages.length;
+          sheets = extracted.pages.map((page) => ({ page: page.page, rows: page.lines.map((line) => [parseNumericCell(line.text)]) }));
+        } else {
+          // Real table detection: regions, wrapped cells, right-aligned number
+          // columns and validation — the same engine as Tables → CSV.
+          const geometry = await extractDocumentGeometry(bytes, {
+            pages,
+            onProgress: (done, count) => {
+              reporter.throwIfCancelled();
+              reporter.report(2 + (done / Math.max(1, count)) * 58, `Reading page ${done} of ${count}…`);
+            },
+          });
+          reporter.throwIfCancelled();
+          const textSample = geometry.pages
+            .map((page) => page.lines.map((line) => line.text).join(" "))
+            .join(" ");
+          if (textSample.trim().length < 5) {
+            throw new Error("No text layer found. Scanned tables need OCR before they can become a spreadsheet — run OCR PDF first.");
+          }
+          reporter.report(64, "Detecting tables and columns…");
+          outputPages = geometry.pages.length;
+          sheets = geometry.pages.map((page) => {
+            const detected = detectPageTables(page, detection);
+            tablesFound += detected.tables.length;
+            if (detected.tables.length) {
+              const rows: (string | number)[][] = [];
+              detected.tables.forEach((table, index) => {
+                if (index) rows.push([]); // blank row between separate tables
+                rows.push(...table.table.rows.map((row) => row.map(parseNumericCell)));
+              });
+              return { page: page.page, rows };
+            }
+            // No validated table on this page — keep it readable as text rows
+            // instead of forcing prose into a broken grid.
+            fallbackPages += 1;
+            return { page: page.page, rows: page.lines.map((line) => [parseNumericCell(line.text)]) };
+          });
+        }
+        reporter.report(68, "Laying out rows and columns…");
+
         const totalRows = sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
         const first = sheets.find((sheet) => sheet.rows.length);
         if (first) {
@@ -729,7 +752,9 @@ export function PdfToExcelTool() {
               rows: totalRows,
               sheets: 1,
               output: "csv" as const,
-              pages: extracted.pages.length,
+              pages: outputPages,
+              tables: tablesFound,
+              fallbackPages,
             };
           }
           const zip = new JSZip();
@@ -745,7 +770,9 @@ export function PdfToExcelTool() {
             rows: totalRows,
             sheets: sheets.length,
             output: "csv" as const,
-            pages: extracted.pages.length,
+            pages: outputPages,
+            tables: tablesFound,
+            fallbackPages,
           };
         }
 
@@ -781,7 +808,9 @@ export function PdfToExcelTool() {
           rows: totalRows,
           sheets: opts.value.layout === "single" ? 1 : sheets.length,
           output: "xlsx" as const,
-          pages: extracted.pages.length,
+          pages: outputPages,
+          tables: tablesFound,
+          fallbackPages,
         };
       });
       if (output) setResult(output);
@@ -934,6 +963,16 @@ export function PdfToExcelTool() {
           facts={[
             { label: "Output", value: result.output === "xlsx" ? "Excel" : "CSV" },
             { label: "Sensitivity", value: opts.value.sensitivity },
+            {
+              label: "Tables detected",
+              value:
+                result.tables > 0
+                  ? `${result.tables} table${result.tables === 1 ? "" : "s"}`
+                  : "none — kept as text rows",
+            },
+            ...(result.fallbackPages > 0 && result.tables > 0
+              ? [{ label: "Text-only pages", value: `${result.fallbackPages} page${result.fallbackPages === 1 ? "" : "s"} had no table` }]
+              : []),
           ]}
         />
       )}
@@ -1151,7 +1190,7 @@ export function PdfToPptTool() {
                   onChange={(value) => opts.set("pageNumbers", value)}
                   description="Adds the source page number in the bottom corner."
                 />
-              </div>
+             </div>
               <div className="pt-5">
                 <Switch
                   label="Include speaker notes"
@@ -1225,8 +1264,13 @@ function paragraphInfo(p: Element) {
   for (const node of Array.from(p.getElementsByTagNameNS(W_NS, "t"))) text += node.textContent ?? "";
   const styleNode = p.getElementsByTagNameNS(W_NS, "pStyle")[0];
   const style = styleNode?.getAttributeNS(W_NS, "val") ?? styleNode?.getAttribute("w:val") ?? "";
-  const isList = p.getElementsByTagNameNS(W_NS, "numPr").length > 0;
-  return { text: text.replace(/\s+/g, " ").trim(), style, isList };
+  const numPr = p.getElementsByTagNameNS(W_NS, "numPr")[0];
+  const isList = Boolean(numPr);
+  const attr = (element: Element | null | undefined, name: string) =>
+    element?.getAttributeNS(W_NS, name) ?? element?.getAttribute(`w:${name}`) ?? "";
+  const numId = numPr ? attr(numPr.getElementsByTagNameNS(W_NS, "numId")[0], "val") : "";
+  const ilvl = numPr ? Number(attr(numPr.getElementsByTagNameNS(W_NS, "ilvl")[0], "val") || "0") : 0;
+  return { text: text.replace(/\s+/g, " ").trim(), style, isList, numId, ilvl };
 }
 
 interface DocImage {
@@ -1239,8 +1283,46 @@ interface DocBlock {
   text?: string;
   style?: string;
   isList?: boolean;
+  /** Word list definition the paragraph belongs to (for numbered lists). */
+  numId?: string;
+  ilvl?: number;
+  /** numFmt of that definition: "decimal" renders 1. 2. 3. … */
+  listFmt?: string;
   rows?: string[][];
   images?: DocImage[];
+}
+
+/** numId → (ilvl → numFmt) from word/numbering.xml. */
+type NumberingFormats = Map<string, Map<number, string>>;
+
+async function readNumberingFormats(zip: JSZip): Promise<NumberingFormats> {
+  const formats: NumberingFormats = new Map();
+  const numbering = zip.file("word/numbering.xml");
+  if (!numbering) return formats;
+  try {
+    const dom = new DOMParser().parseFromString(await numbering.async("text"), "application/xml");
+    const abstractFormats = new Map<string, Map<number, string>>();
+    for (const abstract of Array.from(dom.getElementsByTagNameNS(W_NS, "abstractNum"))) {
+      const abstractId = abstract.getAttribute("w:abstractNumId") ?? "";
+      if (!abstractId) continue;
+      const levels = new Map<number, string>();
+      for (const level of Array.from(abstract.getElementsByTagNameNS(W_NS, "lvl"))) {
+        const ilvl = Number(level.getAttribute("w:ilvl") ?? "0");
+        const fmt = level.getElementsByTagNameNS(W_NS, "numFmt")[0]?.getAttribute("w:val") ?? "";
+        levels.set(ilvl, fmt);
+      }
+      abstractFormats.set(abstractId, levels);
+    }
+    for (const num of Array.from(dom.getElementsByTagNameNS(W_NS, "num"))) {
+      const numId = num.getAttribute("w:numId") ?? "";
+      const abstractId = num.getElementsByTagNameNS(W_NS, "abstractNumId")[0]?.getAttribute("w:val") ?? "";
+      const levels = abstractFormats.get(abstractId);
+      if (numId && levels) formats.set(numId, levels);
+    }
+  } catch {
+    // A damaged numbering part must not abort the conversion.
+  }
+  return formats;
 }
 
 async function parseDocx(bytes: ArrayBuffer, withImages: boolean): Promise<DocBlock[]> {
@@ -1287,12 +1369,16 @@ async function parseDocx(bytes: ArrayBuffer, withImages: boolean): Promise<DocBl
     return out;
   };
 
+  const numberingFormats = await readNumberingFormats(zip);
   const blocks: DocBlock[] = [];
   for (const child of Array.from(body.children)) {
     if (child.localName === "p") {
       const info = paragraphInfo(child);
       const images = await readImages(child);
-      if (info.text || images.length) blocks.push({ type: "paragraph", ...info, images });
+      if (info.text || images.length) {
+        const listFmt = info.numId ? numberingFormats.get(info.numId)?.get(info.ilvl ?? 0) : undefined;
+        blocks.push({ type: "paragraph", ...info, listFmt, images });
+      }
     } else if (child.localName === "tbl") {
       const rows: string[][] = [];
       for (const tr of Array.from(child.children).filter((c) => c.localName === "tr")) {
@@ -1408,6 +1494,7 @@ async function renderDocxToPdf(
   newPage(cursor);
   const maxWidth = cursor.width - cursor.margin * 2;
   const headings: HeadingMark[] = [];
+  const listCounters = new Map<string, number>();
 
   const drawImages = async (images: DocImage[] | undefined) => {
     if (!options.includeImages || !images?.length) return;
@@ -1449,9 +1536,17 @@ async function renderDocxToPdf(
       } else if (block.isList) {
         const lines = wrapText(block.text ?? "", { font: fonts.regular, size: 10.5, color: "#232d27", maxWidth: maxWidth - 18 });
         ensureSpace(cursor, lines.length * 15 + 4);
+        // Numbered definitions (numFmt decimal/letter/roman) keep their real
+        // markers; everything else renders as a bullet list.
+        const isNumbered = block.listFmt && block.listFmt !== "bullet" && block.numId;
+        const counterKey = `${block.numId ?? ""}:${block.ilvl ?? 0}`;
+        if (isNumbered) listCounters.set(counterKey, (listCounters.get(counterKey) ?? 0) + 1);
+        const marker = isNumbered
+          ? `${listCounters.get(counterKey)}.`
+          : "•";
         lines.forEach((line, idx) => {
           if (idx === 0) {
-            cursor.page!.drawText("•", { x: cursor.margin + 4, y: cursor.y - 10.5, size: 10.5, font: fonts.bold, color: hexToRgb("#1c4c3b") });
+            cursor.page!.drawText(marker, { x: cursor.margin + 4, y: cursor.y - 10.5, size: 10.5, font: fonts.bold, color: hexToRgb("#1c4c3b") });
           }
           drawLines(cursor, [line], { size: 10.5, font: "regular", lineHeight: 15, indent: 18 });
         });
@@ -2581,7 +2676,7 @@ interface TextResult {
 }
 
 function pageBody(page: ExtractedPage, order: ReadingOrder): string {
-  return order === "reflow" ? linesToParagraphs(page.lines).join("\n\n") : page.text;
+  return order === "reflow" ? linesToParagraphs(columnAwareLines(page)).join("\n\n") : page.text;
 }
 
 function assembleText(pages: ExtractedPage[], mode: TextMode, order: ReadingOrder, sourceName: string): string {
