@@ -60,6 +60,10 @@ export const TOOL_SLUGS: Record<string, string> = {
   metadata: "edit-pdf-metadata",
   workflow: "workflows",
   "tables-to-csv": "pdf-tables-to-csv",
+  "mail-merge": "mail-merge-pdf-forms",
+  "trim-margins": "trim-pdf-margins",
+  "deskew": "deskew-pdf",
+  "grayscale": "grayscale-pdf",
 };
 
 /** Slug → registry id. Derived once so both directions always agree. */
