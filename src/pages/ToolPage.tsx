@@ -73,6 +73,10 @@ const TOOL_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "split-bookmarks": lazyTool(() => import("@/tools/Structure"), "SplitByBookmarksTool"),
   "tables-to-csv": lazyTool(() => import("@/tools/DataExtract"), "TablesToCsvTool"),
   workflow: lazyTool(() => import("@/tools/Workflow"), "WorkflowTool"),
+  "mail-merge": lazyTool(() => import("@/tools/MailMerge"), "MailMergeTool"),
+  "trim-margins": lazyTool(() => import("@/tools/PageTune"), "TrimMarginsTool"),
+  deskew: lazyTool(() => import("@/tools/PageTune"), "DeskewTool"),
+  grayscale: lazyTool(() => import("@/tools/PageTune"), "GrayscaleTool"),
 };
 
 export const REGISTERED_TOOL_IDS = Object.keys(TOOL_COMPONENTS);
@@ -177,4 +181,3 @@ export default function ToolPage({ toolId }: { toolId: string }) {
     </ToolWorkspaceShell>
   );
 }
-
