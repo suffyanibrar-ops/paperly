@@ -424,6 +424,8 @@ export function textBlockHeight(text: string, fontSize: number, lineHeight: numb
   return Math.max(fontSize * lineHeight + 4, lineCount * fontSize * lineHeight + 4);
 }
 
+export { visualMapper, normalizeRotation, type VisualMapper } from "@/lib/rotation";
+
 export function fittedFontSize(el: El): number {
   if (!el.autoFit || !el.text) return el.fontSize;
   const perLine = Math.max(1, Math.floor(el.w / Math.max(1, el.fontSize * 0.52)));
@@ -470,4 +472,7 @@ export interface EditResult {
   pages: number;
   edits: number;
   pagesTouched: number;
+  /** Characters the standard PDF fonts cannot encode and no Unicode font was
+   * available for — shown to the user instead of vanishing silently. */
+  droppedCharacters?: number;
 }
