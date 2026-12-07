@@ -3,8 +3,8 @@
 
 import { Plus, Stamp } from "lucide-react";
 import { useState } from "react";
-import { PDFArray, type PDFObject, type PDFPage } from "@cantoo/pdf-lib";
-import { baseName, dataUrlToBytes, degrees, hexToRgb, openPdfLib, parseRanges, safePdfText, sanitizeName, uniqueInOrder } from "@/lib/pdf";
+import { PDFArray, PDFName, type PDFObject, type PDFPage } from "@cantoo/pdf-lib";
+import { baseName, dataUrlToBytes, degrees, hasUnencodableChars, hexToRgb, openPdfLib, parseRanges, safePdfText, sanitizeName, uniqueInOrder } from "@/lib/pdf";
 import { useInitialFiles, usePdfFile, usePdfThumbs } from "@/lib/usePdf";
 import { friendlyProcessingError, validateUpload } from "@/lib/security";
 import { useToolPreferences } from "@/lib/prefs";
@@ -14,11 +14,10 @@ import { downloadOutput } from "@/lib/output";
 import { Alert, Button, ColorInput, Field, Progress, StepHeader, Switch, inputClass } from "@/components/ui";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
 import { PdfFontSelect } from "@/components/FontPicker";
-import { fontCss, resolveEmbeddedFont, type CustomFontId, type PdfFontFamily } from "@/lib/fontPacks";
+import { fontCss, resolveEmbeddedFont, resolveUnicodeFont, type CustomFontId, type PdfFontFamily } from "@/lib/fontPacks";
 import { cn } from "@/utils/cn";
-import {
-  imageFileToPng,
-} from "./editShared";
+import { imageFileToPng } from "./editShared";
+import { visualMapper } from "@/lib/rotation";
 
 /* ------------------------------------------------------------------ *
  * WATERMARK PDF
@@ -53,6 +52,20 @@ function moveLastContentStreamToFront(page: PDFPage): boolean {
   contents.remove(contents.size() - 1);
   contents.insert(0, last);
   return true;
+}
+
+/**
+ * A page whose /Contents is a single stream (most Word and InDesign exports)
+ * has nothing to reorder — so normalise it into a one-entry array *before*
+ * drawing. pdf-lib then appends the watermark stream as a second entry and
+ * `moveLastContentStreamToFront` can always do its job. Without this, the
+ * "behind text" option silently did nothing on exactly those pages.
+ */
+function ensureContentsArray(page: PDFPage): void {
+  const contents = page.node.Contents();
+  if (contents && !(contents instanceof PDFArray)) {
+    page.node.set(PDFName.of("Contents"), page.doc.context.obj([contents]));
+  }
 }
 
 /** Relative luminance (0 = black, 1 = white) of a hex colour. */
@@ -134,9 +147,6 @@ export function WatermarkTool() {
     setError("");
     try {
       if (value.kind === "text" && !value.text.trim()) throw new Error("Enter the watermark text.");
-      if (value.kind === "text" && !safePdfText(value.text).trim()) {
-        throw new Error("Use Latin characters for the watermark — the built-in PDF fonts can’t encode other scripts.");
-      }
       if (value.kind === "image" && !imageData) throw new Error("Upload a watermark image first.");
     } catch (err) {
       setError((err as Error).message);
@@ -152,8 +162,23 @@ export function WatermarkTool() {
     await job.run(async ({ report, step, throwIfCancelled }) => {
       const doc = await openPdfLib(source);
       const allPages = doc.getPages();
-      const font = await resolveEmbeddedFont(doc, WM_FONT_MAP[value.family], value.bold);
-      const text = safePdfText(value.text);
+      // Text watermarks in any script: the Unicode fallback font is embedded
+      // (and subset) when the standard fonts cannot encode the text.
+      const rawText = value.text;
+      let font: Awaited<ReturnType<typeof doc.embedFont>>;
+      let keepUnicode = false;
+      if (hasUnencodableChars(rawText)) {
+        const unicode = await resolveUnicodeFont(doc);
+        if (unicode) {
+          font = unicode;
+          keepUnicode = true;
+        } else {
+          font = await resolveEmbeddedFont(doc, WM_FONT_MAP[value.family], value.bold);
+        }
+      } else {
+        font = await resolveEmbeddedFont(doc, WM_FONT_MAP[value.family], value.bold);
+      }
+      const text = keepUnicode ? rawText : safePdfText(rawText);
       let embedded: Awaited<ReturnType<typeof doc.embedPng>> | null = null;
       if (value.kind === "image" && imageData) embedded = await doc.embedPng(dataUrlToBytes(imageData));
       let behindPages = 0;
@@ -162,28 +187,36 @@ export function WatermarkTool() {
         const page = allPages[pages[index] - 1];
         if (page) {
           const { width, height } = page.getSize();
+          // Draw in the space the reader sees: pages with /Rotate 90/180/270
+          // previously had "top middle" stamps land on the visual side.
+          const map = visualMapper(width, height, page.getRotation().angle);
+          const vw = map.visualWidth;
+          const vh = map.visualHeight;
           const margin = value.margin * MM;
           const opacity = value.opacity / 100;
           let drew = false;
           if (value.kind === "text") {
             const textWidth = font.widthOfTextAtSize(text, value.size);
             const textHeight = value.size;
-            const radians = (value.rotation * Math.PI) / 180;
+            const tileAngle = value.tiling === "diagonal" ? Math.max(30, value.rotation) : value.rotation;
+            const drawAngle = map.drawAngle(tileAngle);
+            const radians = (drawAngle * Math.PI) / 180;
             const halfWidth = (textWidth / 2) * Math.abs(Math.cos(radians)) + (textHeight / 2) * Math.abs(Math.sin(radians));
             const halfHeight = (textWidth / 2) * Math.abs(Math.sin(radians)) + (textHeight / 2) * Math.abs(Math.cos(radians));
             const centerX =
-              value.col === "left" ? margin + halfWidth : value.col === "right" ? width - margin - halfWidth : width / 2;
+              value.col === "left" ? margin + halfWidth : value.col === "right" ? vw - margin - halfWidth : vw / 2;
             const centerY =
-              value.row === "top" ? height - margin - halfHeight : value.row === "bottom" ? margin + halfHeight : height / 2;
-            const drawAt = (cx: number, cy: number) => {
+              value.row === "top" ? vh - margin - halfHeight : value.row === "bottom" ? margin + halfHeight : vh / 2;
+            const drawAt = (vx: number, vy: number) => {
+              const at = map.toPage(vx, vy);
               page.drawText(text, {
-                x: cx - (textWidth / 2) * Math.cos(radians) + (textHeight * 0.3) * Math.sin(radians),
-                y: cy - (textWidth / 2) * Math.sin(radians) - (textHeight * 0.3) * Math.cos(radians),
+                x: at.x - (textWidth / 2) * Math.cos(radians) + (textHeight * 0.3) * Math.sin(radians),
+                y: at.y - (textWidth / 2) * Math.sin(radians) - (textHeight * 0.3) * Math.cos(radians),
                 size: value.size,
                 font,
                 color: hexToRgb(value.color),
                 opacity,
-                rotate: degrees(value.rotation),
+                rotate: degrees(drawAngle),
               });
             };
             if (value.tiling === "single") {
@@ -192,57 +225,55 @@ export function WatermarkTool() {
             } else {
               const stepX = textWidth + Math.max(40, value.size * 1.6);
               const stepY = textHeight + Math.max(30, value.size * 1.2);
-              for (let y = stepY / 2; y < height + stepY; y += stepY) {
-                const stagger = value.tiling === "diagonal" ? ((Math.round(y / stepY) % 2) * stepX) / 2 : 0;
-                for (let x = -stepX; x < width + stepX; x += stepX) {
-                  page.drawText(text, {
-                    x: x + stagger,
-                    y,
-                    size: value.size,
-                    font,
-                    color: hexToRgb(value.color),
-                    opacity,
-                    rotate: degrees(value.tiling === "diagonal" ? Math.max(30, value.rotation) : value.rotation),
-                  });
+              for (let vy = stepY / 2; vy < vh + stepY; vy += stepY) {
+                const stagger = value.tiling === "diagonal" ? ((Math.round(vy / stepY) % 2) * stepX) / 2 : 0;
+                for (let vx = -stepX; vx < vw + stepX; vx += stepX) {
+                  drawAt(vx + stagger, vy);
                 }
               }
               drew = true;
             }
           } else if (embedded) {
-            const w = width * (value.imageScale / 100) * (value.tiling === "single" ? 1 : 0.55);
+            const w = vw * (value.imageScale / 100) * (value.tiling === "single" ? 1 : 0.55);
             const h = w / Math.max(0.1, imageAspect);
+            const imageAngle = map.drawAngle(value.rotation);
             if (value.tiling === "single") {
-              const x = value.col === "left" ? margin : value.col === "right" ? width - margin - w : (width - w) / 2;
-              const y = value.row === "top" ? height - margin - h : value.row === "bottom" ? margin : (height - h) / 2;
+              const vx = value.col === "left" ? margin : value.col === "right" ? vw - margin - w : (vw - w) / 2;
+              const vy = value.row === "top" ? vh - margin - h : value.row === "bottom" ? margin : (vh - h) / 2;
+              const at = map.toPage(vx, vy);
               page.drawImage(embedded, {
-                x,
-                y,
+                x: at.x,
+                y: at.y,
                 width: w,
                 height: h,
                 opacity,
-                rotate: degrees(value.rotation),
+                rotate: degrees(imageAngle),
               });
               drew = true;
             } else {
-              const cols = Math.max(2, Math.floor(width / (w + margin)));
-              const rows = Math.max(2, Math.floor(height / (h + margin)));
+              const cols = Math.max(2, Math.floor(vw / (w + margin)));
+              const rows = Math.max(2, Math.floor(vh / (h + margin)));
               for (let row = 0; row < rows; row++) {
                 for (let col = 0; col < cols; col++) {
-                  const stagger = value.tiling === "diagonal" && row % 2 ? (width / cols) / 2 : 0;
+                  const stagger = value.tiling === "diagonal" && row % 2 ? (vw / cols) / 2 : 0;
+                  const at = map.toPage((vw / cols) * col + (vw / cols - w) / 2 + stagger, (vh / rows) * row + (vh / rows - h) / 2);
                   page.drawImage(embedded, {
-                    x: (width / cols) * col + (width / cols - w) / 2 + stagger,
-                    y: (height / rows) * row + (height / rows - h) / 2,
+                    x: at.x,
+                    y: at.y,
                     width: w,
                     height: h,
                     opacity,
-                    rotate: degrees(value.rotation),
+                    rotate: degrees(imageAngle),
                   });
                 }
               }
               drew = true;
             }
           }
-          if (value.behind && drew && moveLastContentStreamToFront(page)) behindPages += 1;
+          if (value.behind && drew) {
+            ensureContentsArray(page);
+            if (moveLastContentStreamToFront(page)) behindPages += 1;
+          }
         }
         step(index + 1, pages.length, "Stamping pages…");
       }
