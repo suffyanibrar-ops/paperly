@@ -6,7 +6,7 @@
  * map from source, and writes real populated HTML for every public route:
  *
  *   /  /tools  /privacy  /help  (+ secondary marketing pages)
- *   /merge-pdf  /redact-pdf  /ocr-pdf  … all 51 tools
+ *   /merge-pdf  /redact-pdf  /ocr-pdf  … every registered tool
  *
  * Each tool page gets a unique title/description, a self-referencing canonical,
  * semantic H1, a 3-step "How it works locally" section, related tool links and
@@ -96,11 +96,11 @@ const escape = (value) =>
 
 const toolPath = (tool) => `/${tool.slug}`;
 
-function toolFaq(tool) {
+function toolFaq(tool, toolCount) {
   return [
     {
       q: `Is ${tool.name} free?`,
-      a: `Yes. ${tool.name} is one of Paperly's 51 free single-document tools. There is no task limit, watermark, account or file-size tier for single-document use.`,
+      a: `Yes. ${tool.name} is one of Paperly's ${toolCount} free single-document tools. There is no task limit, watermark, account or file-size tier for single-document use.`,
     },
     {
       q: `Do my files leave my device when I use ${tool.name}?`,
@@ -154,7 +154,7 @@ function staticPages(toolCount) {
     {
       route: "/pricing",
       title: "Pricing — free PDF tools, with optional Pro power features",
-      description: "All 51 single-document PDF tools are free and unlimited. Optional Paperly Pro unlocks high-volume batch, saved workflows and commercial offline use.",
+      description: `All ${toolCount} single-document PDF tools are free and unlimited. Optional Paperly Pro unlocks high-volume batch, saved workflows and commercial offline use.`,
     },
     {
       route: "/guides",
@@ -254,10 +254,10 @@ function privacyBody() {
 </main>`;
 }
 
-function helpBody() {
+function helpBody(toolCount) {
   const faqs = [
     ["Are my files really never uploaded?", "Correct. There is no document upload endpoint. Open your browser's Network panel and process a file — you will see no request carrying the document."],
-    ["Is Paperly really free?", "All 51 single-document tools are free and unlimited, with no watermarks, accounts or daily caps. Optional Paperly Pro exists only for high-volume commercial features such as batch jobs over three files, saved workflow pipelines and commercial offline team use."],
+    ["Is Paperly really free?", `All ${toolCount} single-document tools are free and unlimited, with no watermarks, accounts or daily caps. Optional Paperly Pro exists only for high-volume commercial features such as batch jobs over three files, saved workflow pipelines and commercial offline team use.`],
     ["Does Paperly work offline?", "Yes. After the first load the service worker precaches the app shell, every tool route, the PDF.js worker and self-hosted fonts. Switch off Wi-Fi and the tools keep working. OCR language data is cached the first time you use OCR."],
     ["Why didn't my scanned PDF convert to Word?", "A scan is an image with no text layer. Run OCR PDF first, then convert the searchable result. Paperly reports when a document has no selectable text instead of returning an empty file."],
     ["How does redaction work?", "Redaction rebuilds the selected pages as images and burns the marked areas into the pixels, so the covered text cannot be copied or recovered. The sanitize tool separately removes metadata, scripts, attachments, forms and hidden annotations."],
@@ -283,11 +283,12 @@ function genericBody(page, toolCount) {
 }
 
 function toolBody(tool, tools) {
+  const toolCount = tools.length;
   const related = tool.related
     .map((id) => tools.find((candidate) => candidate.id === id))
     .filter(Boolean)
     .slice(0, 4);
-  const faq = toolFaq(tool);
+  const faq = toolFaq(tool, toolCount);
   return `<main id="seo-content" style="max-width:56rem;margin:0 auto;padding:2rem 1.25rem;font-family:system-ui,sans-serif;line-height:1.65;color:#12211a">
   <nav aria-label="Breadcrumb"><p><a href="/">Paperly PDF</a> / <a href="/tools">All tools</a> / ${escape(CATEGORY_LABEL[tool.category] ?? "Tools")}</p></nav>
   <h1>${escape(tool.name)}</h1>
@@ -368,8 +369,8 @@ const appSchema = (toolCount) => ({
   ],
 });
 
-function toolSchema(tool, route) {
-  const faq = toolFaq(tool);
+function toolSchema(tool, route, toolCount) {
+  const faq = toolFaq(tool, toolCount);
   return [
     {
       "@context": "https://schema.org",
@@ -413,7 +414,7 @@ async function main() {
   const registrySource = await fs.readFile(path.join(root, "src/lib/toolRegistry.ts"), "utf8");
   const slugSource = await fs.readFile(path.join(root, "src/lib/slugs.ts"), "utf8");
   const tools = parseRegistry(registrySource);
-  if (tools.length !== 51) throw new Error(`Prerender expected 51 tools, parsed ${tools.length}.`);
+  if (tools.length < 51) throw new Error(`Prerender expected at least 51 tools, parsed ${tools.length}.`);
   const slugs = parseSlugs(slugSource);
   for (const tool of tools) {
     tool.slug = slugs[tool.id];
@@ -460,7 +461,7 @@ async function main() {
           : page.route === "/privacy"
             ? privacyBody()
             : page.route === "/help"
-              ? helpBody()
+              ? helpBody(toolCount)
               : genericBody(page, toolCount);
     await writeRoute(template, page.route, page.title, headTags({ ...page, jsonLd }), body);
     urls.push({ loc: `${ORIGIN}${page.route}`, priority: page.route === "/" ? "1.0" : page.route === "/tools" ? "0.9" : "0.7" });
@@ -470,7 +471,7 @@ async function main() {
     const route = toolPath(tool);
     const title = `${tool.name} — free and private, right in your browser | Paperly PDF`;
     const description = `${tool.tagline} ${tool.description}`.slice(0, 300);
-    await writeRoute(template, route, title, headTags({ route, title, description, jsonLd: toolSchema(tool, route) }), toolBody(tool, tools));
+    await writeRoute(template, route, title, headTags({ route, title, description, jsonLd: toolSchema(tool, route, tools.length) }), toolBody(tool, tools));
     urls.push({ loc: `${ORIGIN}${route}`, priority: "0.8" });
   }
 
@@ -534,7 +535,7 @@ ${urls
     .split(HEAD_MARKER)
     .join('<meta name="robots" content="noindex" />')
     .split('<div id="root"><!--SEO_BODY--></div>')
-    .join('<div id="root"><main style="max-width:40rem;margin:0 auto;padding:3rem 1.25rem;font-family:system-ui,sans-serif"><h1>Page not found</h1><p><a href="/tools">Browse all 51 tools</a></p></main></div>');
+    .join('<div id="root"><main style="max-width:40rem;margin:0 auto;padding:3rem 1.25rem;font-family:system-ui,sans-serif"><h1>Page not found</h1><p><a href="/tools">Browse every tool</a></p></main></div>');
   await fs.writeFile(path.join(dist, "404.html"), BASE_PREFIX ? notFound.replace(/href="\/(?!\/)/g, `href="${BASE_PREFIX}/`) : notFound, "utf8");
 
   console.log(
