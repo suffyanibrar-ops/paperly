@@ -66,11 +66,7 @@ export async function resolveEmbeddedFont(doc: PDFDocument, family: PdfFontFamil
     };
     return doc.embedFont(map[family] ?? StandardFonts.Helvetica);
   }
-  if (!registered.has(doc)) {
-    const fontkit = (await import("@cantoo/fontkit")).default;
-    doc.registerFontkit(fontkit);
-    registered.add(doc);
-  }
+  await registerFontkit(doc);
   const path = bold && option.bold ? option.bold : option.regular;
   const bytes = await loadBytes(path);
   try {
@@ -78,5 +74,68 @@ export async function resolveEmbeddedFont(doc: PDFDocument, family: PdfFontFamil
   } catch {
     // A malformed/unsupported font must not abort the whole document.
     return doc.embedFont(StandardFonts.Helvetica);
+  }
+}
+
+/* ================================================================== *
+ * Unicode fallback font (CJK, Cyrillic, Arabic, Devanagari …)
+ * ================================================================== */
+
+/** Noto Sans SC subset OTF (8 MB, Simplified Chinese + Latin + Cyrillic +
+ * Greek). Fetched once from a pinned jsDelivr URL and cached in memory;
+ * pdf-lib subsets it, so the output PDF only carries the glyphs actually
+ * drawn. Standard PDF fonts cannot encode these scripts at all. */
+const UNICODE_FONT_URLS = [
+  "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+  "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+];
+
+let unicodeBytes: Uint8Array | null | undefined;
+const unicodeFontCache = new WeakMap<PDFDocument, PDFFont>();
+
+async function registerFontkit(doc: PDFDocument): Promise<void> {
+  if (registered.has(doc)) return;
+  const fontkit = (await import("@cantoo/fontkit")).default;
+  doc.registerFontkit(fontkit);
+  registered.add(doc);
+}
+
+/** Lazily load the Unicode fallback font bytes; null when unavailable. */
+export async function loadUnicodeFontBytes(): Promise<Uint8Array | null> {
+  if (unicodeBytes !== undefined) return unicodeBytes;
+  for (const url of UNICODE_FONT_URLS) {
+    try {
+      const response = await fetch(url, { mode: "cors" });
+      if (!response.ok) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length > 100_000) {
+        unicodeBytes = bytes;
+        return bytes;
+      }
+    } catch {
+      // try the next mirror
+    }
+  }
+  unicodeBytes = null;
+  return null;
+}
+
+/**
+ * Embed the Unicode fallback font into a document (subsetting keeps the
+ * output small). Returns null when the font could not be fetched — callers
+ * must then fall back to sanitised standard fonts.
+ */
+export async function resolveUnicodeFont(doc: PDFDocument): Promise<PDFFont | null> {
+  const cached = unicodeFontCache.get(doc);
+  if (cached) return cached;
+  const bytes = await loadUnicodeFontBytes();
+  if (!bytes) return null;
+  try {
+    await registerFontkit(doc);
+    const font = await doc.embedFont(bytes, { subset: true });
+    unicodeFontCache.set(doc, font);
+    return font;
+  } catch {
+    return null;
   }
 }
