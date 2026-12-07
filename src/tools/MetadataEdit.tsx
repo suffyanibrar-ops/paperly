@@ -297,6 +297,16 @@ export function MetadataTool() {
     setResult(null);
     try {
       const doc = await openPdfLib(pdf.bytes);
+      // An emptied field now REMOVES the entry instead of silently keeping the
+      // old value — users who clear a field expect it gone.
+      const REMOVALS: Record<string, (d: PDFDocument) => void> = {
+        title: (d) => d.setTitle(""),
+        author: (d) => d.setAuthor(""),
+        subject: (d) => d.setSubject(""),
+        keywords: (d) => d.setKeywords([]),
+        creator: (d) => d.setCreator(""),
+        producer: (d) => d.setProducer(""),
+      };
       for (const entry of FIELD_LABELS) {
         const value = fields[entry.key].trim();
         if (value) {
@@ -306,6 +316,8 @@ export function MetadataTool() {
           else if (entry.key === "keywords") doc.setKeywords(value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean));
           else if (entry.key === "creator") doc.setCreator(value);
           else if (entry.key === "producer") doc.setProducer(value);
+        } else if (original[entry.key].trim()) {
+          REMOVALS[entry.key](doc);
         }
       }
 
@@ -319,7 +331,9 @@ export function MetadataTool() {
       const infoDict = infoRef ? doc.context.lookup(infoRef) : undefined;
       if (infoDict instanceof PDFDict) {
         if (fields.title.trim()) infoDict.set(PDFName.of("Title"), PDFString.of(fields.title.trim()));
+        else if (original.title.trim()) infoDict.delete(PDFName.of("Title"));
         if (fields.author.trim()) infoDict.set(PDFName.of("Author"), PDFString.of(fields.author.trim()));
+        else if (original.author.trim()) infoDict.delete(PDFName.of("Author"));
       }
       const xmpRemoved = stripXmp ? removeXmpMetadata(doc) : false;
 
