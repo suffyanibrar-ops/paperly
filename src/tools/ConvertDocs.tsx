@@ -1190,7 +1190,7 @@ export function PdfToPptTool() {
                   onChange={(value) => opts.set("pageNumbers", value)}
                   description="Adds the source page number in the bottom corner."
                 />
-             </div>
+              </div>
               <div className="pt-5">
                 <Switch
                   label="Include speaker notes"
