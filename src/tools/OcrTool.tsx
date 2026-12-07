@@ -19,7 +19,7 @@ import { useInitialFiles, usePdfFile } from "@/lib/usePdf";
 import { copyText } from "@/lib/router";
 import { usePrimaryShortcut } from "@/lib/hotkeys";
 import { useToolPreferences } from "@/lib/prefs";
-import { createOcrWorker } from "@/lib/ocrEngine";
+import { OCR_LANGUAGES, createOcrWorker } from "@/lib/ocrEngine";
 import { Alert, Badge, Button, Field, Progress, Segmented, Select, Switch, inputClass } from "@/components/ui";
 import { AdvancedOptions, OptionsGrid, OptionNote, SliderField } from "@/components/AdvancedOptions";
 import { DownloadPanel, RangeField, SinglePdfInput } from "@/components/toolParts";
@@ -32,26 +32,7 @@ import { cn } from "@/utils/cn";
  * languages download their traineddata once from the pinned CDN host.
  * ------------------------------------------------------------------ */
 
-const LANGUAGES = [
-  { code: "eng", name: "English" },
-  { code: "deu", name: "German" },
-  { code: "fra", name: "French" },
-  { code: "spa", name: "Spanish" },
-  { code: "ita", name: "Italian" },
-  { code: "por", name: "Portuguese" },
-  { code: "nld", name: "Dutch" },
-  { code: "pol", name: "Polish" },
-  { code: "swe", name: "Swedish" },
-  { code: "tur", name: "Turkish" },
-  { code: "rus", name: "Russian" },
-  { code: "ukr", name: "Ukrainian" },
-  { code: "ara", name: "Arabic" },
-  { code: "hin", name: "Hindi" },
-  { code: "chi_sim", name: "Chinese (Simplified)" },
-  { code: "chi_tra", name: "Chinese (Traditional)" },
-  { code: "jpn", name: "Japanese" },
-  { code: "kor", name: "Korean" },
-];
+const LANGUAGES = OCR_LANGUAGES;
 
 interface OcrWord {
   text: string;
