@@ -830,3 +830,4 @@ export function GrayscaleTool() {
     </div>
   );
 }
+
