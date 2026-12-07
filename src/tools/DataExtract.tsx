@@ -17,6 +17,7 @@ import {
   TABLE_COUNT_CAP,
   TABLE_PAGE_CAP,
   detectPageTables,
+  typeTableColumns,
   tableToCsv,
   tablesToZipEntries,
   type ExtractedTable,
@@ -100,7 +101,8 @@ function tableJsonText(table: Table, headerRow: boolean): string {
 }
 
 function sheetFromRows(rows: string[][], headerRow: boolean): XLSX.WorkSheet {
-  const ws = XLSX.utils.aoa_to_sheet(rows);
+  // Numeric-looking columns become real numbers so sorting and totals work.
+  const ws = XLSX.utils.aoa_to_sheet(typeTableColumns(rows, { skipHeaderRow: headerRow }));
   const columns = Math.max(1, rows[0]?.length ?? 1);
   ws["!cols"] = Array.from({ length: columns }, (_, ci) => {
     const longest = Math.max(...rows.map((row) => (row[ci] ?? "").length), 6);
