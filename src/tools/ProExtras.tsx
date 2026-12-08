@@ -1250,11 +1250,20 @@ interface SummaryPrefs extends Record<string, unknown> {
 }
 
 function splitSentences(text: string): string[] {
-  return text
-    .replace(/\s+/g, " ")
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'“‘(])/)
+  const normalised = text.replace(/\s+/g, " ");
+  // CJK scripts end sentences with 。！？ and use no spaces between words —
+  // the Latin-only splitter returned "No complete sentences" for them.
+  const hasCJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(normalised);
+  const parts = hasCJK
+    ? normalised.split(/(?<=[。！？!?])\s*/)
+    : normalised.split(/(?<=[.!?])\s+(?=[A-Z0-9"'“‘(])/);
+  return parts
     .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.split(/\s+/).length >= 5 && /[A-Za-z]/.test(sentence));
+    .filter((sentence) => {
+      if (!sentence) return false;
+      if (hasCJK) return sentence.length >= 12 && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(sentence);
+      return sentence.split(/\s+/).length >= 5 && /[A-Za-z]/.test(sentence);
+    });
 }
 
 export function SummarizeTool() {
