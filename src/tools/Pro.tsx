@@ -47,6 +47,7 @@ import {
 import { recompressImages } from "@/tools/Optimize";
 import { useInitialFiles, usePdfFile } from "@/lib/usePdf";
 import { FREE_BATCH_LIMIT, ProBadge, usePro } from "@/lib/pro";
+import { OCR_LANGUAGES } from "@/lib/ocrEngine";
 import { ocrPdfToSearchable } from "@/lib/ocrBatch";
 import { DEFAULT_SANITIZE_OPTIONS, sanitizePdf } from "@/tools/Privacy";
 import {
@@ -132,6 +133,7 @@ interface BatchPrefs extends Record<string, unknown> {
   watermarkOpacity: number;
   watermarkColor: string;
   watermarkRotation: number;
+  ocrLanguage: string;
 }
 
 interface QueueItem {
@@ -174,6 +176,7 @@ export function BatchTool() {
     watermarkOpacity: 0.16,
     watermarkColor: "#e8613c",
     watermarkRotation: 35,
+    ocrLanguage: "eng",
   });
   const pro = usePro();
   const job = useJob<void>();
@@ -228,7 +231,7 @@ export function BatchTool() {
       return result.bytes;
     }
     if (op === "ocr") {
-      return ocrPdfToSearchable(buffer, () => undefined);
+      return ocrPdfToSearchable(buffer, () => undefined, opts.value.ocrLanguage);
     }
     if (op === "jpg") {
       const JSZip = (await import("jszip")).default;
@@ -465,7 +468,7 @@ export function BatchTool() {
           {!pro.isPro && <ProBadge />}
         </p>
         <p className="mt-1 text-[11.5px] leading-relaxed text-forest/90">
-          Apply one operation to many PDFs and download a ZIP with a CSV report. Every file is processed locally. The free plan runs up to{" "}
+          Apply one operation to many PDFs and download a ZIP with a CSV report. Every file is processed locally. The free plan runs up to {" "}
           {FREE_BATCH_LIMIT} files per batch; <strong>Paperly Pro</strong> removes the limit for high-volume commercial work.
         </p>
         {!pro.isPro && (
@@ -624,6 +627,17 @@ export function BatchTool() {
               {Object.entries(LEVELS).map(([key, value]) => (
                 <option key={key} value={key}>
                   {value.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {op === "ocr" && (
+          <Field label="Document language" hint="Used for every file in the queue. Non-English language data downloads once from a public CDN.">
+            <Select value={opts.value.ocrLanguage} onChange={(event) => opts.set("ocrLanguage", event.target.value)}>
+              {OCR_LANGUAGES.map((language: { code: string; name: string }) => (
+                <option key={language.code} value={language.code}>
+                  {language.name}
                 </option>
               ))}
             </Select>
