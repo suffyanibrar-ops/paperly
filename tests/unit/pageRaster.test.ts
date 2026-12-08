@@ -103,4 +103,31 @@ describe("toGrayscale", () => {
     toGrayscale(data, { mode: "bw", threshold: 170 });
     expect([data[0], data[4]]).toEqual([255, 0]);
   });
+
+  it("plain gray output is untouched when no adjustments are set", () => {
+    const data = new Uint8ClampedArray([123, 45, 67, 255]);
+    toGrayscale(data, { brightness: 0, contrast: 0 });
+    expect(data[0]).toBeCloseTo(luma(123, 45, 67), 0);
+    expect([data[1], data[2]]).toEqual([data[0], data[0]]);
+  });
+
+  it("brightness lifts dark scans above the black & white threshold", () => {
+    const data = new Uint8ClampedArray([100, 100, 100, 255]);
+    toGrayscale(data, { mode: "bw", threshold: 170, brightness: 80 });
+    expect(data[0]).toBe(255);
+  });
+
+  it("contrast pushes light pixels whiter and dark pixels darker", () => {
+    const data = new Uint8ClampedArray([160, 160, 160, 255, 90, 90, 90, 255]);
+    toGrayscale(data, { contrast: 80 });
+    expect(data[0]).toBeGreaterThan(160);
+    expect(data[4]).toBeLessThan(90);
+  });
+
+  it("clamps extreme adjustments instead of flipping sign", () => {
+    const data = new Uint8ClampedArray([160, 160, 160, 255, 90, 90, 90, 255]);
+    toGrayscale(data, { contrast: 100, brightness: -100 });
+    expect(data[0]).toBeLessThanOrEqual(255);
+    expect(data[4]).toBeGreaterThanOrEqual(0);
+  });
 });
