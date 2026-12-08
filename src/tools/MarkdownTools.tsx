@@ -1539,7 +1539,14 @@ function splitCells(items: { str: string; x: number; width: number }[], columns:
  * PDF → MARKDOWN
  * ================================================================== */
 function escapeMarkdown(text: string): string {
-  return text.replace(/([\\`*_{}[\]()#+.!|>-])/g, "\\$1").replace(/\\\./g, ".");
+  // Escape only characters that genuinely change Markdown parsing. Aggressive
+  // escaping of `()`, `!`, `.` and `-` turned ordinary sentences into noisy
+  // "\#\#" output that users had to clean up by hand.
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/([`*_\[\]{}|<>])/g, "\\$1")
+    .replace(/^(#{1,6})(\s)/, "\\$1$2")
+    .replace(/^([-+])\s/, "\\$1 ");
 }
 
 function isBullet(text: string) {
@@ -1732,14 +1739,15 @@ export function PdfToMarkdownTool() {
           tableBuffer = [];
         };
 
+        const tableColumns = opts.value.tables ? detectColumns(page.lines) : [];
+
         page.lines.forEach((line, lineIndex) => {
           const text = line.text.trim();
           if (!text) return;
 
           if (opts.value.tables) {
-            const columns = detectColumns(page.lines);
-            const cells = splitCells(line.items, columns);
-            if (columns.length >= 2 && cells.filter(Boolean).length >= 2 && !isBullet(text) && !isNumbered(text)) {
+            const cells = splitCells(line.items, tableColumns);
+            if (tableColumns.length >= 2 && cells.filter(Boolean).length >= 2 && !isBullet(text) && !isNumbered(text)) {
               tableBuffer.push(cells);
               return;
             }
