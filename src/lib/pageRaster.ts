@@ -157,13 +157,26 @@ export function estimateSkewAngle(points: SkewPoint[], opts: { range?: number; h
 
 /**
  * Grayscale conversion in place (or to a separate buffer). `mode "bw"` maps
- * everything above `threshold` to white and below to black.
+ * everything above `threshold` to white and below to black. `brightness`
+ * shifts every pixel (-100…100) and `contrast` expands or compresses the tonal
+ * range around mid-grey (-100…100); both are applied before the black & white
+ * threshold so a dark scan can be lifted above the cut-off.
  */
-export function toGrayscale(data: Uint8ClampedArray, opts: { mode?: "gray" | "bw"; threshold?: number } = {}): void {
+export function toGrayscale(
+  data: Uint8ClampedArray,
+  opts: { mode?: "gray" | "bw"; threshold?: number; brightness?: number; contrast?: number } = {},
+): void {
   const mode = opts.mode ?? "gray";
   const threshold = opts.threshold ?? 170;
+  const brightness = opts.brightness ?? 0;
+  const contrast = opts.contrast ?? 0;
+  const hasAdjust = brightness !== 0 || contrast !== 0;
+  // Classic contrast curve on a -255…255 pivot: ±100 slider maps to ±255, so
+  // full contrast never sign-flips a pixel, it only pins it to white/black.
+  const factor = (259 * (contrast * 2.55 + 255)) / (255 * (259 - contrast * 2.55));
   for (let i = 0; i < data.length; i += 4) {
-    const value = luma(data[i], data[i + 1], data[i + 2]);
+    let value = luma(data[i], data[i + 1], data[i + 2]);
+    if (hasAdjust) value = (value - 128) * factor + 128 + brightness;
     const out = mode === "bw" ? (value < threshold ? 0 : 255) : value;
     data[i] = out;
     data[i + 1] = out;
