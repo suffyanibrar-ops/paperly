@@ -468,7 +468,7 @@ export function BatchTool() {
           {!pro.isPro && <ProBadge />}
         </p>
         <p className="mt-1 text-[11.5px] leading-relaxed text-forest/90">
-          Apply one operation to many PDFs and download a ZIP with a CSV report. Every file is processed locally. The free plan runs up to {" "}
+          Apply one operation to many PDFs and download a ZIP with a CSV report. Every file is processed locally. The free plan runs up to{" "}
           {FREE_BATCH_LIMIT} files per batch; <strong>Paperly Pro</strong> removes the limit for high-volume commercial work.
         </p>
         {!pro.isPro && (
